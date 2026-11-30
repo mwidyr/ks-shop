@@ -126,7 +126,10 @@ function SettingsModal({ onClose, onSaved }) {
         attendance_amount: num(bonus.attendance_amount),
         qty_tiers: bonus.qty_tiers.map((x) => ({ min: num(x.min), max: x.max === '' || x.max == null ? null : num(x.max), rate: num(x.rate) })),
         gmv_tiers: bonus.gmv_tiers.map((x) => ({ min: num(x.min), bonus: num(x.bonus) })),
-        daily: { accumulate: Boolean(bonus.daily.accumulate), tiers: bonus.daily.tiers.map((x) => ({ qty: num(x.qty), bonus: num(x.bonus) })) },
+        daily: {
+          accumulate: Boolean(bonus.daily.accumulate), tiers: bonus.daily.tiers.map((x) => ({ qty: num(x.qty), bonus: num(x.bonus) })),
+          gmv_accumulate: Boolean(bonus.daily.gmv_accumulate), gmv_tiers: (bonus.daily.gmv_tiers || []).map((x) => ({ min: num(x.min), bonus: num(x.bonus) })),
+        },
       }
       setBonus(await saveBonusSettings(clean))
       setMsg(t('page_employee.saved'))
@@ -134,6 +137,7 @@ function SettingsModal({ onClose, onSaved }) {
     } catch (e) { setMsg(e.response?.data?.error || t('page_employee.save_error')) }
   }
   const patch = (key, i, field, value) => setBonus((b) => ({ ...b, [key]: b[key].map((x, j) => (j === i ? { ...x, [field]: value } : x)) }))
+  const patchDailyGmv = (i, field, value) => setBonus((b) => ({ ...b, daily: { ...b.daily, gmv_tiers: (b.daily.gmv_tiers || []).map((x, j) => (j === i ? { ...x, [field]: value } : x)) } }))
   const patchDaily = (i, field, value) => setBonus((b) => ({ ...b, daily: { ...b.daily, tiers: b.daily.tiers.map((x, j) => (j === i ? { ...x, [field]: value } : x)) } }))
 
   return (
@@ -202,6 +206,17 @@ function SettingsModal({ onClose, onSaved }) {
               ))}
               <button type="button" onClick={() => setBonus((b) => ({ ...b, daily: { ...b.daily, tiers: [...b.daily.tiers, { qty: '', bonus: '' }] } }))} className="text-sm font-semibold text-brand-600">+ {t('page_employee.add_tier')}</button>
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={bonus.daily.accumulate} onChange={(e) => setBonus((b) => ({ ...b, daily: { ...b.daily, accumulate: e.target.checked } }))} />{t('page_employee.daily_accumulate')}</label>
+              <h4 className="font-semibold text-sm pt-2">{t('page_employee.daily_gmv_title')}</h4>
+              <p className="text-xs text-[var(--text-secondary)]">{t('page_employee.daily_gmv_hint')}</p>
+              {(bonus.daily.gmv_tiers || []).map((x, i) => (
+                <div key={i} className="grid grid-cols-[1fr,1fr,auto] gap-2">
+                  <input type="number" min="0" value={x.min} onChange={(e) => patchDailyGmv(i, 'min', e.target.value)} placeholder={t('page_employee.daily_gmv_threshold')} className={tierInput} />
+                  <input type="number" min="0" value={x.bonus} onChange={(e) => patchDailyGmv(i, 'bonus', e.target.value)} placeholder={t('page_employee.bonus_idr')} className={tierInput} />
+                  <button type="button" onClick={() => setBonus((b) => ({ ...b, daily: { ...b.daily, gmv_tiers: (b.daily.gmv_tiers || []).filter((_, j) => j !== i) } }))} className="text-red-600 px-2">✕</button>
+                </div>
+              ))}
+              <button type="button" onClick={() => setBonus((b) => ({ ...b, daily: { ...b.daily, gmv_tiers: [...(b.daily.gmv_tiers || []), { min: '', bonus: '' }] } }))} className="text-sm font-semibold text-brand-600">+ {t('page_employee.add_tier')}</button>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(bonus.daily.gmv_accumulate)} onChange={(e) => setBonus((b) => ({ ...b, daily: { ...b.daily, gmv_accumulate: e.target.checked } }))} />{t('page_employee.daily_accumulate')}</label>
             </section>
             <div className="flex justify-end"><button type="button" onClick={saveBonus} className="bg-brand-600 text-white text-sm font-semibold px-4 py-2 rounded-lg">{t('page_employee.save_bonus_rules')}</button></div>
           </div>

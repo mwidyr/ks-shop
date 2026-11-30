@@ -25,9 +25,16 @@ type dailyTier struct {
 	Bonus float64 `json:"bonus"`
 }
 
+type dailyGMVTier struct {
+	Min   float64 `json:"min"` // that day's sales amount (TWD) needed
+	Bonus float64 `json:"bonus"`
+}
+
 type dailyBonusConfig struct {
-	Accumulate bool        `json:"accumulate"` // several tiers reached on one day: all of them (true) or only the highest (false)
-	Tiers      []dailyTier `json:"tiers"`
+	Accumulate    bool           `json:"accumulate"` // several tiers reached on one day: all of them (true) or only the highest (false)
+	Tiers         []dailyTier    `json:"tiers"`
+	GMVAccumulate bool           `json:"gmv_accumulate"` // same switch for the GMV-based tiers
+	GMVTiers      []dailyGMVTier `json:"gmv_tiers"`
 }
 
 type bonusSettings struct {
@@ -118,9 +125,35 @@ func dailyBonus(qtyByDay map[string]int, cfg dailyBonusConfig) float64 {
 	return total
 }
 
+// dailyGMVBonus is dailyBonus keyed on each day's sales amount instead of its quantity.
+func dailyGMVBonus(gmvByDay map[string]float64, cfg dailyBonusConfig) float64 {
+	tiers := append([]dailyGMVTier(nil), cfg.GMVTiers...)
+	sort.Slice(tiers, func(i, j int) bool { return tiers[i].Min < tiers[j].Min })
+	total := 0.0
+	for _, g := range gmvByDay {
+		var reached []dailyGMVTier
+		for _, t := range tiers {
+			if t.Min > 0 && g >= t.Min {
+				reached = append(reached, t)
+			}
+		}
+		if len(reached) == 0 {
+			continue
+		}
+		if cfg.GMVAccumulate {
+			for _, t := range reached {
+				total += t.Bonus
+			}
+		} else {
+			total += reached[len(reached)-1].Bonus
+		}
+	}
+	return total
+}
+
 // computePayroll builds the whole breakdown. hasHost is false for employees not linked to a Host: they have no
 // sales, so only the attendance bonus applies.
-func computePayroll(base float64, att attendanceCounts, qty int, gmv float64, qtyByDay map[string]int, hasHost bool, extra float64, note string, s bonusSettings) payrollBreakdown {
+func computePayroll(base float64, att attendanceCounts, qty int, gmv float64, qtyByDay map[string]int, gmvByDay map[string]float64, hasHost bool, extra float64, note string, s bonusSettings) payrollBreakdown {
 	b := payrollBreakdown{
 		BaseSalary: base, WorkDays: att.Work, OffDays: att.Off, UnpaidDays: att.Unpaid, LeaveDays: att.Leave,
 		Extra: extra, ExtraNote: note,
@@ -133,7 +166,7 @@ func computePayroll(base float64, att attendanceCounts, qty int, gmv float64, qt
 		b.Qty, b.GMV = qty, gmv
 		b.QtyBonus = math.Round(qtyBonus(qty, s.QtyTiers))
 		b.GMVBonus = gmvBonus(gmv, s.GMVTiers)
-		b.DailyBonus = dailyBonus(qtyByDay, s.Daily)
+		b.DailyBonus = dailyBonus(qtyByDay, s.Daily) + dailyGMVBonus(gmvByDay, s.Daily)
 	}
 	b.Bonus = b.AttendanceBonus + b.QtyBonus + b.GMVBonus + b.DailyBonus
 	b.FinalSalary = b.BaseSalary - b.UnpaidDeduction + b.Bonus + b.Extra

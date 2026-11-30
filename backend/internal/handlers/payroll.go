@@ -15,7 +15,7 @@ import (
 // ---- settings ---------------------------------------------------------------------------------
 
 func (h *EmployeeHandler) loadBonusSettings(ctx context.Context) bonusSettings {
-	s := bonusSettings{QtyTiers: []qtyTier{}, GMVTiers: []gmvTier{}, Daily: dailyBonusConfig{Tiers: []dailyTier{}}}
+	s := bonusSettings{QtyTiers: []qtyTier{}, GMVTiers: []gmvTier{}, Daily: dailyBonusConfig{Tiers: []dailyTier{}, GMVTiers: []dailyGMVTier{}}}
 	rows, err := h.DB.Query(ctx, `SELECT key, value FROM payroll_settings`)
 	if err != nil {
 		return s
@@ -67,8 +67,14 @@ func (s *bonusSettings) validate() string {
 		}
 	}
 	sort.Slice(s.QtyTiers, func(i, j int) bool { return s.QtyTiers[i].Min < s.QtyTiers[j].Min })
+	for _, t := range s.Daily.GMVTiers {
+		if t.Min <= 0 || t.Bonus < 0 {
+			return "daily GMV tiers need a threshold above 0 and a bonus of 0 or more"
+		}
+	}
 	sort.Slice(s.GMVTiers, func(i, j int) bool { return s.GMVTiers[i].Min < s.GMVTiers[j].Min })
 	sort.Slice(s.Daily.Tiers, func(i, j int) bool { return s.Daily.Tiers[i].Qty < s.Daily.Tiers[j].Qty })
+	sort.Slice(s.Daily.GMVTiers, func(i, j int) bool { return s.Daily.GMVTiers[i].Min < s.Daily.GMVTiers[j].Min })
 	return ""
 }
 
@@ -292,6 +298,7 @@ func (h *EmployeeHandler) computeMonth(ctx context.Context, first string, start 
 	qtyByHost := map[int]int{}
 	gmvByHost := map[int]float64{}
 	dailyByHost := map[int]map[string]int{}
+	dailyGMVByHost := map[int]map[string]float64{}
 	if len(hostIDs) > 0 {
 		sales, err := h.DB.Query(ctx, `
 			SELECT oi.host_id, (o.created_at AT TIME ZONE 'Asia/Jakarta')::date::text, SUM(oi.qty), SUM(oi.qty * oi.price_at_order)
@@ -313,6 +320,10 @@ func (h *EmployeeHandler) computeMonth(ctx context.Context, first string, start 
 					dailyByHost[hid] = map[string]int{}
 				}
 				dailyByHost[hid][day] += qty
+				if dailyGMVByHost[hid] == nil {
+					dailyGMVByHost[hid] = map[string]float64{}
+				}
+				dailyGMVByHost[hid][day] += gmv
 			}
 		}
 		sales.Close()
@@ -356,10 +367,11 @@ func (h *EmployeeHandler) computeMonth(ctx context.Context, first string, start 
 		var qty int
 		var gmv float64
 		var daily map[string]int
+		var dailyGMV map[string]float64
 		if res.HostID != nil {
-			qty, gmv, daily = qtyByHost[*res.HostID], gmvByHost[*res.HostID], dailyByHost[*res.HostID]
+			qty, gmv, daily, dailyGMV = qtyByHost[*res.HostID], gmvByHost[*res.HostID], dailyByHost[*res.HostID], dailyGMVByHost[*res.HostID]
 		}
-		res.payrollBreakdown = computePayroll(base[id], att, qty, gmv, daily, res.HostID != nil, rec.extra, rec.note, settings)
+		res.payrollBreakdown = computePayroll(base[id], att, qty, gmv, daily, dailyGMV, res.HostID != nil, rec.extra, rec.note, settings)
 	}
 	return out, nil
 }

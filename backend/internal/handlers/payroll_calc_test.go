@@ -27,6 +27,17 @@ func TestGMVBonusOnlyHighestTier(t *testing.T) {
 	}
 }
 
+func TestDailyGMVBonus(t *testing.T) {
+	days := map[string]float64{"2026-11-01": 99999, "2026-11-02": 150000, "2026-11-03": 500000}
+	tiers := []dailyGMVTier{{150000, 500000}, {500000, 2000000}}
+	if got := dailyGMVBonus(days, dailyBonusConfig{GMVAccumulate: false, GMVTiers: tiers}); got != 500000+2000000 {
+		t.Errorf("highest tier per day = %v", got)
+	}
+	if got := dailyGMVBonus(days, dailyBonusConfig{GMVAccumulate: true, GMVTiers: tiers}); got != 500000+(500000+2000000) {
+		t.Errorf("accumulated tiers per day = %v", got)
+	}
+}
+
 func TestDailyBonus(t *testing.T) {
 	days := map[string]int{"2026-11-01": 29, "2026-11-02": 30, "2026-11-03": 120}
 	tiers := []dailyTier{{30, 100000}, {100, 1000000}}
@@ -41,7 +52,7 @@ func TestDailyBonus(t *testing.T) {
 func TestComputePayrollFormula(t *testing.T) {
 	s := bonusSettings{AttendanceAmount: 500000, QtyTiers: testQtyTiers, GMVTiers: []gmvTier{{300000, 1000000}}, Daily: dailyBonusConfig{Tiers: []dailyTier{{30, 100000}}}}
 	// 3,500,000 base, 3 unpaid days -> 350,000 deducted (base / 30 per day); leave used = no attendance bonus
-	b := computePayroll(3500000, attendanceCounts{Work: 25, Off: 4, Unpaid: 3, Leave: 1, DeductBonus: true}, 250, 310000, map[string]int{"2026-11-05": 40}, true, 200000, "Extra shift", s)
+	b := computePayroll(3500000, attendanceCounts{Work: 25, Off: 4, Unpaid: 3, Leave: 1, DeductBonus: true}, 250, 310000, map[string]int{"2026-11-05": 40}, nil, true, 200000, "Extra shift", s)
 	if b.UnpaidDeduction != 350000 || b.AttendanceBonus != 0 {
 		t.Fatalf("deduction %v, attendance bonus %v", b.UnpaidDeduction, b.AttendanceBonus)
 	}
@@ -55,7 +66,7 @@ func TestComputePayrollFormula(t *testing.T) {
 		t.Fatalf("final = %v, want %v", b.FinalSalary, want)
 	}
 	// Extra stays out of Bonus; an employee without a Host gets only the attendance bonus
-	b2 := computePayroll(4000000, attendanceCounts{Work: 26, Off: 4}, 999, 999999, nil, false, -100000, "", s)
+	b2 := computePayroll(4000000, attendanceCounts{Work: 26, Off: 4}, 999, 999999, nil, nil, false, -100000, "", s)
 	if b2.Bonus != 500000 || b2.FinalSalary != 4000000+500000-100000 {
 		t.Fatalf("no-host payroll: bonus %v final %v", b2.Bonus, b2.FinalSalary)
 	}
