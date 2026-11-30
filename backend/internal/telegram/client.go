@@ -28,9 +28,28 @@ type apiResponse struct {
 	OK          bool            `json:"ok"`
 	Description string          `json:"description"`
 	Result      json.RawMessage `json:"result"`
+	Parameters  struct {
+		RetryAfter int `json:"retry_after"` // seconds, sent with HTTP 429 (too many messages to one group)
+	} `json:"parameters"`
 }
 
+// call posts one Bot API request. When Telegram answers "too many requests" it waits the time it asks for (at most
+// 30 s) and tries again, up to twice, so a burst of repeated celebration messages is slowed down instead of lost.
 func call(ctx context.Context, token, method string, payload interface{}) (*apiResponse, error) {
+	for attempt := 0; ; attempt++ {
+		res, err := callOnce(ctx, token, method, payload)
+		if err == nil || res == nil || res.Parameters.RetryAfter <= 0 || res.Parameters.RetryAfter > 30 || attempt >= 2 {
+			return res, err
+		}
+		select {
+		case <-ctx.Done():
+			return res, err
+		case <-time.After(time.Duration(res.Parameters.RetryAfter)*time.Second + 200*time.Millisecond):
+		}
+	}
+}
+
+func callOnce(ctx context.Context, token, method string, payload interface{}) (*apiResponse, error) {
 	if !strings.Contains(token, ":") {
 		return nil, errors.New("invalid bot token")
 	}

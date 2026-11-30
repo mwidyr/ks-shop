@@ -60,6 +60,7 @@ export const navGroups = [
       { to: '/website/hosts', key: 'website_hosts', icon: IconUser },
       { to: '/website/live', key: 'website_live', icon: IconBroadcast },
       { to: '/website/content', key: 'website_content', icon: IconBook },
+      { to: '/website/seo', key: 'website_seo', icon: IconTrendUp },
       { to: '/website/theme', key: 'theme', icon: IconPalette },
       { to: '/website/members', key: 'members', icon: IconUsers },
       { to: '/website/requests', key: 'website_requests', icon: IconChat },
@@ -150,7 +151,7 @@ export const VISIBLE_TAB_KEYS = new Set([
   'suppliers', 'purchases', 'purchase_requisitions', 'replenishment_planning', 'opening_inventory',
   'tiktok_accounts', 'cek_views', 'cek_views_settings', 'employee_list', 'shift_schedule', 'payroll', 'bonus_ranking',
   'store_profile', 'shipping_settings', 'roles', 'audit_logs', 'telegram_settings', 'profit', 'promotions',
-  'website_analytics', 'website_home', 'website_categories', 'website_hosts', 'website_live', 'website_content', 'theme', 'website_requests', 'members',
+  'website_analytics', 'website_home', 'website_categories', 'website_hosts', 'website_live', 'website_content', 'website_seo', 'theme', 'website_requests', 'members',
 ])
 
 

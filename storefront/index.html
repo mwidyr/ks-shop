@@ -13,11 +13,12 @@
     <!--# block name="seo_fail" -->
     <title>ralulu</title>
     <meta name="description" content="ralulu - yang dipakai host, bisa dibeli di sini. Belanja outfit dari live, ambil di 7-ELEVEN / FamilyMart." />
-    <!--# endblock -->
-    <!--# include virtual="/api/public/store/seo?path=$request_uri" stub="seo_fail" -->
+    <!-- Favicon links come from the SEO fragment too (SEO Settings can replace the icon), so they only live here as the fallback. -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!--# endblock -->
+    <!--# include virtual="/api/public/store/seo?path=$request_uri" stub="seo_fail" -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet" />

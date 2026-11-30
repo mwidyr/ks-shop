@@ -29,3 +29,20 @@ func TestSiteNoIndexSwitch(t *testing.T) {
 		t.Fatalf("launched robots.txt must allow crawling and point to the sitemap: %q", got)
 	}
 }
+
+func TestSEORenderUsesSettings(t *testing.T) {
+	cfg := seoSettings{SiteName: "Acme", MetaTitle: "Acme - Home", OGTitle: "OG home", OGSiteName: "Acme OG", FaviconURL: "/uploads/f.png", MetaDescription: "desc"}.resolved()
+	out := seoMeta{IsHome: true, Description: "desc", Canonical: "https://x/", Index: true}.render("id", cfg, "https://x")
+	for _, want := range []string{"<title>Acme - Home</title>", `og:title" content="OG home"`, `og:site_name" content="Acme OG"`, `rel="icon" href="https://x/uploads/f.png"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	page := seoMeta{Title: "Hosts", Canonical: "https://x/hosts", Index: true}.render("id", cfg, "https://x")
+	if !strings.Contains(page, "<title>Hosts | Acme</title>") {
+		t.Errorf("page title: %s", page)
+	}
+	if s := (&seoSettings{OGImageURL: "javascript:alert(1)"}); s.validate() == "" {
+		t.Error("javascript: image URL accepted")
+	}
+}

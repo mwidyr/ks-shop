@@ -1,6 +1,11 @@
 import { useEffect } from 'react'
 
-const SITE = 'ralulu'
+// Site name, home title and home description come from SEO Settings: the server puts them in the head (og:site_name,
+// seo-home-*), so client-side navigation keeps showing what crawlers and link previews were given.
+const headMeta = (attr, name) => (typeof document === 'undefined' ? '' : document.head.querySelector(`meta[${attr}="${name}"]`)?.getAttribute('content') || '')
+const SITE = headMeta('property', 'og:site_name') || 'ralulu'
+const HOME_TITLE = headMeta('name', 'seo-home-title')
+const HOME_DESC = headMeta('name', 'seo-home-description')
 function setMeta(name, content, attr = 'name') {
   let el = document.head.querySelector(`meta[${attr}="${name}"]`)
   if (!content) { if (el) el.remove(); return }
@@ -19,8 +24,9 @@ export function setSiteNoindex(on) {
 // and optional JSON-LD. The server also injects the same tags into the HTML for crawlers.
 export function useSeo({ title, description, canonical, noindex, jsonLd }) {
   useEffect(() => {
-    document.title = title ? `${title} | ${SITE}` : SITE
-    setMeta('description', description)
+    const home = !title && canonical === '/'
+    document.title = title ? `${title} | ${SITE}` : home ? (HOME_TITLE || SITE) : SITE
+    setMeta('description', home ? (HOME_DESC || description) : description)
     setMeta('robots', noindex || siteNoindex ? 'noindex,nofollow' : '')
     let link = document.head.querySelector('link[rel="canonical"]')
     if (canonical) {

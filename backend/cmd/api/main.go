@@ -78,6 +78,7 @@ func main() {
 	cekViewsH := &handlers.CekViewsHandler{DB: pool, Store: telegramStore, Voice: voiceReminder}
 	tiktokH := &handlers.TikTokHandler{DB: pool}
 	employeeH := &handlers.EmployeeHandler{DB: pool}
+	telegramNotifier.DailyBonus = employeeH.DailyBonusEstimate
 	orderMergeH := &handlers.OrderMergeHandler{DB: pool}
 	promotionH := &handlers.PromotionHandler{DB: pool}
 	shippingExportH := &handlers.ShippingExportHandler{DB: pool}
@@ -266,6 +267,8 @@ func main() {
 			r.With(view("website_categories")).Get("/admin/category-layout", siteAdminH.CategoryLayout)
 			r.With(edit("website_categories")).Put("/admin/category-layout", siteAdminH.SaveCategoryLayout)
 			r.With(edit("website_categories")).Patch("/admin/categories/{id}/cover", siteAdminH.SetCategoryCover)
+			r.With(view("website_seo")).Get("/admin/seo-settings", siteAdminH.GetSEO)
+			r.With(edit("website_seo")).Put("/admin/seo-settings", siteAdminH.SaveSEO)
 			r.With(view("store_profile")).Get("/admin/site-settings", siteAdminH.GetSettings)
 			r.With(edit("store_profile")).Patch("/admin/site-settings", siteAdminH.SaveSettings)
 			r.With(view("store_profile")).Get("/admin/store-tutorial", siteAdminH.GetTutorial)

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"math"
 	"sort"
 )
@@ -171,4 +172,11 @@ func computePayroll(base float64, att attendanceCounts, qty int, gmv float64, qt
 	b.Bonus = b.AttendanceBonus + b.QtyBonus + b.GMVBonus + b.DailyBonus
 	b.FinalSalary = b.BaseSalary - b.UnpaidDeduction + b.Bonus + b.Extra
 	return b
+}
+
+// DailyBonusEstimate is one business day's Daily Bonus (IDR) for a host with that day's QTY and GMV (TWD), by the same
+// rules Payroll applies: the QTY tiers plus the GMV tiers. The Telegram notifier uses it for {bonus}.
+func (h *EmployeeHandler) DailyBonusEstimate(ctx context.Context, qty int, gmv float64) float64 {
+	s := h.loadBonusSettings(ctx)
+	return dailyBonus(map[string]int{"day": qty}, s.Daily) + dailyGMVBonus(map[string]float64{"day": gmv}, s.Daily)
 }

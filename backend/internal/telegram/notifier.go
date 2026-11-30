@@ -22,6 +22,9 @@ type Notifier struct {
 	DB    *pgxpool.Pool
 	Store *Store
 	kick  chan struct{}
+	// DailyBonus estimates a host's Daily Bonus (IDR) for one business day from that day's QTY and GMV (TWD). It is
+	// wired to the payroll's own Daily Bonus rules, so there is no second bonus table to keep in step.
+	DailyBonus func(ctx context.Context, qty int, gmv float64) float64
 
 	mu     sync.Mutex
 	logged map[string]struct{} // log-only mode: messages already printed, so a tick does not repeat them
@@ -69,6 +72,7 @@ type hostDay struct {
 	location   string
 	chatID     string
 	qty        int
+	gmv        float64 // the day's sales amount (TWD): qty x price at order, the same GMV Payroll uses
 }
 
 // claim reserves a notification in the log (the unique indexes make it once-only); false means
@@ -120,7 +124,7 @@ func (n *Notifier) dispatch(ctx context.Context, cfg Config, token, typ, scope, 
 	}
 }
 
-// Evaluate runs all four notification types once.
+// Evaluate runs every notification type once.
 func (n *Notifier) Evaluate(ctx context.Context) error {
 	cfg := n.Store.LoadConfig(ctx)
 	if !cfg.WorkerEnabled {
@@ -146,6 +150,9 @@ func (n *Notifier) Evaluate(ctx context.Context) error {
 	if cfg.HostMilestone.Enabled {
 		n.hostMilestones(ctx, token, cfg, hosts, date)
 	}
+	if cfg.HostGMV.Enabled {
+		n.hostGMVMilestones(ctx, token, cfg, hosts, date)
+	}
 	if cfg.GlobalHost.Enabled {
 		n.globalHostMilestones(ctx, token, cfg, hosts, date)
 	}
@@ -161,7 +168,7 @@ func (n *Notifier) Evaluate(ctx context.Context) error {
 // hostTotals: every host's valid sales QTY for the business day, with its Location + group.
 func (n *Notifier) hostTotals(ctx context.Context, from, to time.Time) ([]hostDay, error) {
 	rows, err := n.DB.Query(ctx, `
-		SELECT h.id, h.name, hl.id, hl.name, COALESCE(hl.telegram_chat_id,''), SUM(oi.qty)
+		SELECT h.id, h.name, hl.id, hl.name, COALESCE(hl.telegram_chat_id,''), SUM(oi.qty), COALESCE(SUM(oi.qty * oi.price_at_order),0)
 		FROM order_items oi
 		JOIN orders o ON o.id = oi.order_id
 		JOIN hosts h ON h.id = oi.host_id
@@ -175,7 +182,7 @@ func (n *Notifier) hostTotals(ctx context.Context, from, to time.Time) ([]hostDa
 	var out []hostDay
 	for rows.Next() {
 		var d hostDay
-		if rows.Scan(&d.hostID, &d.hostName, &d.locationID, &d.location, &d.chatID, &d.qty) == nil {
+		if rows.Scan(&d.hostID, &d.hostName, &d.locationID, &d.location, &d.chatID, &d.qty, &d.gmv) == nil {
 			out = append(out, d)
 		}
 	}
@@ -193,6 +200,30 @@ func (n *Notifier) hostMilestones(ctx context.Context, token string, cfg Config,
 		text := Render(c.Template, Vars(TypeHostMilestone, c, h.hostName, h.location, m, h.qty, 0, 0, date))
 		n.dispatch(ctx, cfg, token, TypeHostMilestone, scope, date, m, nil, nil, h.qty, nil, h.chatID, text, RepeatCount(m),
 			fmt.Sprintf("%s|%s|%s|%d", TypeHostMilestone, scope, date, m))
+	}
+}
+
+// hostGMVMilestones: the GMV twin of hostMilestones. Each configured row fires once per host per business day (the log's
+// unique index), only the highest row reached is announced, and a row never repeats after sales fall and recover.
+// The message is repeated Celebration Count times to the host's Location group (SendRepeated paces the sends).
+func (n *Notifier) hostGMVMilestones(ctx context.Context, token string, cfg Config, hosts []hostDay, date string) {
+	c := cfg.HostGMV
+	for _, h := range hosts {
+		m, ok := CurrentGMVMilestone(h.gmv, c.Milestones)
+		if !ok || (cfg.SendEnabled && h.chatID == "") {
+			continue
+		}
+		scope := strconv.Itoa(h.hostID)
+		if m.Threshold <= n.highest(ctx, TypeHostGMVMilestone, scope, date) {
+			continue
+		}
+		bonus := 0.0
+		if n.DailyBonus != nil {
+			bonus = n.DailyBonus(ctx, h.qty, h.gmv)
+		}
+		text := Render(c.Template, GMVVars(c, h.hostName, h.location, m, h.qty, h.gmv, bonus, date))
+		n.dispatch(ctx, cfg, token, TypeHostGMVMilestone, scope, date, m.Threshold, nil, nil, h.qty, nil, h.chatID, text, m.Count,
+			fmt.Sprintf("%s|%s|%s|%d", TypeHostGMVMilestone, scope, date, m.Threshold))
 	}
 }
 

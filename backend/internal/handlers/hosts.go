@@ -155,6 +155,16 @@ func (h *HostHandler) Update(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusNotFound, "host not found")
 		return
 	}
+	// Employees linked to this Host follow its Location: Employee Locations are a separate list, so match by name.
+	// A Location with no same-named Employee Location leaves the employee where they are.
+	if _, err := h.DB.Exec(r.Context(), `
+		UPDATE employees e SET location_id = el.id
+		FROM hosts ho JOIN host_locations hl ON hl.id = ho.location_id
+		JOIN employee_locations el ON lower(el.name) = lower(hl.name) AND el.is_active
+		WHERE ho.id = $1 AND e.host_id = ho.id AND e.location_id <> el.id`, id); err != nil {
+		respondError(w, http.StatusInternalServerError, "host updated but failed to sync linked employees")
+		return
+	}
 	respondJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

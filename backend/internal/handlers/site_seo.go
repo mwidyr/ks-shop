@@ -37,8 +37,12 @@ func (h *SiteHandler) SEO(w http.ResponseWriter, r *http.Request) {
 	if path == "" {
 		path = "/"
 	}
+	cfg := loadSEOSettings(r.Context(), h.DB).resolved()
 	lang := siteLang(r)
 	if q.Get("lang") == "" {
+		if r.Header.Get("X-Lang") == "" {
+			lang = cfg.DefaultLang // admin's "Default SEO Language" for visitors/crawlers that state none
+		}
 		al := strings.ToLower(r.Header.Get("Accept-Language"))
 		switch {
 		case strings.HasPrefix(al, "zh"):
@@ -48,14 +52,19 @@ func (h *SiteHandler) SEO(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	base := publicBaseURL(r)
-	m := seoMeta{Title: "ralulu", Description: seoDefaultDesc[lang], Canonical: base + path, Index: !extraParams && !siteNoIndex()}
+	m := seoMeta{Title: "ralulu", Description: firstNonEmpty(cfg.MetaDescription, seoDefaultDesc[lang]), Canonical: base + path, Index: !extraParams && !siteNoIndex()}
 	ctx := r.Context()
 
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	artSlug := articleSlugFromPath(parts)
 	switch {
 	case path == "/":
-		m.Title = ""
+		m.Title, m.IsHome = "", true
+		site := map[string]interface{}{"@context": "https://schema.org", "@type": "WebSite", "name": cfg.SiteName, "url": base + "/"}
+		if cfg.AltSiteName != "" {
+			site["alternateName"] = cfg.AltSiteName
+		}
+		m.JSONLD = append(m.JSONLD, site)
 	case parts[0] == "p" && len(parts) == 2:
 		id, _ := strconv.Atoi(parts[1])
 		var name, desc, image, sku string
@@ -167,8 +176,11 @@ func (h *SiteHandler) SEO(w http.ResponseWriter, r *http.Request) {
 	if path == "/products" && extraParams {
 		m.Index = false
 	}
+	if m.Image == "" {
+		m.Image = cfg.OGImageURL // default share image for pages without their own
+	}
 	m.Image = absoluteURL(base, m.Image) // link previews (WhatsApp, LINE ...) only load an absolute https image
-	_, _ = w.Write([]byte(m.render(lang)))
+	_, _ = w.Write([]byte(m.render(lang, cfg, base)))
 }
 
 // absoluteURL turns a stored "/uploads/x.jpg" into a full URL on the public site; full URLs stay as they are.
@@ -203,6 +215,7 @@ type seoMeta struct {
 	PriceAmount                          float64 // product pages: product:price:amount / :currency (OGType "product")
 	Currency                             string
 	Index                                bool
+	IsHome                               bool // the home page: Meta Title / Open Graph title+description from SEO Settings apply here
 	JSONLD                               []map[string]interface{}
 }
 
@@ -218,13 +231,27 @@ var seoStatic = map[string]map[string]string{
 	"zh": {"categories": "所有分類", "hosts": "全部主播", "style": "穿搭靈感", "live": "直播間", "service": "客服中心", "products": "全部商品"},
 }
 
-func (m seoMeta) render(lang string) string {
+func (m seoMeta) render(lang string, cfg seoSettings, base string) string {
 	var b strings.Builder
-	title := "ralulu"
-	if m.Title != "" {
-		title = m.Title + " | ralulu"
+	title := cfg.SiteName
+	switch {
+	case m.Title != "":
+		title = m.Title + " | " + cfg.SiteName
+	case m.IsHome && cfg.MetaTitle != "":
+		title = cfg.MetaTitle
 	}
 	esc := html.EscapeString
+	if cfg.FaviconURL != "" {
+		fmt.Fprintf(&b, "<link rel=\"icon\" href=\"%s\">\n<link rel=\"apple-touch-icon\" href=\"%s\">\n", esc(absoluteURL(base, cfg.FaviconURL)), esc(absoluteURL(base, cfg.FaviconURL)))
+	} else {
+		b.WriteString("<link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">\n<link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/favicon-32.png\">\n<link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\">\n")
+	}
+	// read by the SPA (src/lib/seo.js) so client-side navigation keeps the same home title / description
+	fmt.Fprintf(&b, "<meta name=\"seo-home-title\" content=\"%s\">\n<meta name=\"seo-home-description\" content=\"%s\">\n", esc(firstNonEmpty(cfg.MetaTitle, cfg.SiteName)), esc(cfg.MetaDescription))
+	ogTitle, ogDesc := title, m.Description
+	if m.IsHome {
+		ogTitle, ogDesc = firstNonEmpty(cfg.OGTitle, title), firstNonEmpty(cfg.OGDescription, m.Description)
+	}
 	fmt.Fprintf(&b, "<title>%s</title>\n", esc(title))
 	if m.Description != "" {
 		fmt.Fprintf(&b, "<meta name=\"description\" content=\"%s\">\n", esc(m.Description))
@@ -234,13 +261,13 @@ func (m seoMeta) render(lang string) string {
 	} else {
 		b.WriteString("<meta name=\"robots\" content=\"noindex,nofollow\">\n")
 	}
-	fmt.Fprintf(&b, "<meta property=\"og:title\" content=\"%s\">\n<meta property=\"og:type\" content=\"%s\">\n<meta property=\"og:url\" content=\"%s\">\n<meta property=\"og:locale\" content=\"%s\">\n", esc(title), esc(firstNonEmpty(m.OGType, "website")), esc(m.Canonical), map[string]string{"id": "id_ID", "en": "en_US", "zh": "zh_TW", "vi": "vi_VN"}[firstNonEmpty(m.ContentLang, lang)])
-	if m.Description != "" {
-		fmt.Fprintf(&b, "<meta property=\"og:description\" content=\"%s\">\n", esc(m.Description))
+	fmt.Fprintf(&b, "<meta property=\"og:title\" content=\"%s\">\n<meta property=\"og:type\" content=\"%s\">\n<meta property=\"og:url\" content=\"%s\">\n<meta property=\"og:locale\" content=\"%s\">\n", esc(ogTitle), esc(firstNonEmpty(m.OGType, "website")), esc(m.Canonical), map[string]string{"id": "id_ID", "en": "en_US", "zh": "zh_TW", "vi": "vi_VN"}[firstNonEmpty(m.ContentLang, lang)])
+	if ogDesc != "" {
+		fmt.Fprintf(&b, "<meta property=\"og:description\" content=\"%s\">\n", esc(ogDesc))
 	}
-	fmt.Fprintf(&b, "<meta property=\"og:site_name\" content=\"ralulu\">\n")
+	fmt.Fprintf(&b, "<meta property=\"og:site_name\" content=\"%s\">\n", esc(cfg.OGSiteName))
 	if m.Image != "" {
-		fmt.Fprintf(&b, "<meta property=\"og:image\" content=\"%s\">\n<meta property=\"og:image:alt\" content=\"%s\">\n", esc(m.Image), esc(firstNonEmpty(m.Title, "ralulu")))
+		fmt.Fprintf(&b, "<meta property=\"og:image\" content=\"%s\">\n<meta property=\"og:image:alt\" content=\"%s\">\n", esc(m.Image), esc(firstNonEmpty(m.Title, cfg.SiteName)))
 	}
 	if m.Currency != "" {
 		fmt.Fprintf(&b, "<meta property=\"product:price:amount\" content=\"%.2f\">\n<meta property=\"product:price:currency\" content=\"%s\">\n", m.PriceAmount, esc(m.Currency))

@@ -35,7 +35,7 @@ func TestProductOpenGraphTags(t *testing.T) {
 		Title: "Bra Backless", Description: "Backless bra with wide open back", Canonical: "https://shop.test/p/12", Index: true,
 		Image: absoluteURL("https://shop.test", "/uploads/bra.jpg"), OGType: "product", PriceAmount: 190, Currency: "TWD",
 	}
-	out := m.render("id")
+	out := m.render("id", seoSettings{}.resolved(), "https://ralulu.com")
 	for _, want := range []string{
 		`<meta property="og:title" content="Bra Backless | ralulu">`,
 		`<meta property="og:description" content="Backless bra with wide open back">`,

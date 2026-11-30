@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -193,7 +195,17 @@ func (h *TelegramHandler) TestNotification(w http.ResponseWriter, r *http.Reques
 	}
 	vars["host_name"] = telegram.HostName(vars["host_name"])
 	vars["date"] = time.Now().In(businessTZ).Format("2006-01-02")
-	if req.Type == telegram.TypeHostMilestone {
+	if req.Type == telegram.TypeHostGMVMilestone {
+		// same grouping as the real message; "count" is the row's Celebration Count
+		num := func(k string) int64 {
+			n, _ := strconv.ParseFloat(strings.TrimSpace(vars[k]), 64)
+			return int64(math.Round(n))
+		}
+		for _, k := range []string{"milestone", "gmv", "bonus"} {
+			vars[k] = telegram.FormatThousands(num(k))
+		}
+		vars["celebration_effect"] = telegram.Effect(req.Emoji, int(num("count")))
+	} else if req.Type == telegram.TypeHostMilestone {
 		m := 0
 		for _, c := range vars["milestone"] {
 			if c < '0' || c > '9' {

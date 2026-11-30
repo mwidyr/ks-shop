@@ -87,3 +87,41 @@ func TestLogOnlyDispatchDoesNotRepeat(t *testing.T) {
 		t.Fatalf("expected one logged key, got %d", len(n.logged))
 	}
 }
+
+func TestGMVMilestoneRules(t *testing.T) {
+	rows := DefaultGMVMilestones()
+	if len(rows) != 19 || rows[0] != (GMVMilestone{3000, 1}) || rows[9] != (GMVMilestone{25000, 10}) || rows[18] != (GMVMilestone{80000, 10}) {
+		t.Fatalf("default table wrong: %+v", rows)
+	}
+	for gmv, want := range map[float64]int{2999: 0, 3000: 3000, 4999.9: 3000, 7000: 5000, 25000: 25000, 79999: 70000, 500000: 80000} {
+		m, ok := CurrentGMVMilestone(gmv, rows)
+		if (want == 0) == ok || m.Threshold != want {
+			t.Errorf("gmv %v -> %+v ok=%v, want %d", gmv, m, ok, want)
+		}
+	}
+	if FormatThousands(25000) != "25.000" || FormatThousands(1000000) != "1.000.000" || FormatThousands(999) != "999" || FormatThousands(0) != "0" {
+		t.Error("FormatThousands")
+	}
+}
+
+func TestGMVMessageMatchesSpec(t *testing.T) {
+	cfg := DefaultConfig().HostGMV
+	got := Render(cfg.Template, GMVVars(cfg, "rere", "Loc", GMVMilestone{25000, 3}, 102, 25480.4, 1000000, "d"))
+	want := "🔥🔥🔥\nRERE TEMBUS 102 PCS!\nGMV TEMBUS NT$25.000!\nTOTAL BONUS HARI INI: Rp1.000.000\n🔥🔥🔥"
+	if got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+}
+
+func TestGMVMilestoneNormalize(t *testing.T) {
+	if len(Config{}.Normalize().HostGMV.Milestones) != 19 {
+		t.Error("a never-saved table should get the defaults")
+	}
+	c := Config{HostGMV: NotificationConfig{Milestones: []GMVMilestone{{5000, 0}, {3000, 99}, {0, 4}, {5000, 2}}}}.Normalize()
+	if len(c.HostGMV.Milestones) != 2 || c.HostGMV.Milestones[0] != (GMVMilestone{3000, MaxCelebrationCount}) || c.HostGMV.Milestones[1] != (GMVMilestone{5000, 2}) {
+		t.Errorf("clean/dedupe/clamp/sort: %+v", c.HostGMV.Milestones)
+	}
+	if e := (Config{HostGMV: NotificationConfig{Milestones: []GMVMilestone{}}}).Normalize(); e.HostGMV.Milestones == nil || len(e.HostGMV.Milestones) != 0 {
+		t.Error("an emptied table must stay empty")
+	}
+}

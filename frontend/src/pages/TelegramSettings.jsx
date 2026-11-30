@@ -9,7 +9,7 @@ import {
 import { listHosts } from '../api/hosts'
 import { cardClasses } from '../components/Table'
 import { jakartaIsoDate } from '../utils/jakartaDate'
-import { DEFAULT_TEMPLATES, renderTemplate, templateVars, repeatCount, celebrationEffect } from '../utils/telegramTemplate'
+import { DEFAULT_TEMPLATES, renderTemplate, templateVars, gmvTemplateVars, repeatCount, celebrationEffect } from '../utils/telegramTemplate'
 
 const inputCls = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-transparent text-[var(--text-primary)]'
 const labelCls = 'block text-xs font-medium text-[var(--text-secondary)] mb-1'
@@ -17,6 +17,7 @@ const labelCls = 'block text-xs font-medium text-[var(--text-secondary)] mb-1'
 // type -> where it is sent and which fields it has
 const TYPES = [
   { key: 'host_milestone', cfgKey: 'host_milestone', dest: 'location', milestones: true, emoji: true, hostTest: true },
+  { key: 'host_gmv_milestone', cfgKey: 'host_gmv_milestone', dest: 'location', gmv: true, emoji: true, hostTest: true },
   { key: 'personal_best', cfgKey: 'personal_best', dest: 'location', minQty: true, hostTest: true, bestTest: true },
   { key: 'location_milestone', cfgKey: 'location_milestone', dest: 'global', milestones: true, locationTest: true, actualTest: true },
   { key: 'global_host_milestone', cfgKey: 'global_host_milestone', dest: 'global', milestones: true, hostTest: true, actualTest: true },
@@ -27,6 +28,8 @@ const VARIABLES = [
   ['{location_name}', 'location_name', 'Location A'],
   ['{milestone}', 'milestone', '50'],
   ['{qty}', 'qty', '53'],
+  ['{gmv}', 'gmv', '25.480'],
+  ['{bonus}', 'bonus', '1.000.000'],
   ['{previous_best}', 'previous_best', '65'],
   ['{new_best}', 'new_best', '66'],
   ['{date}', 'date', '2026-10-11'],
@@ -73,6 +76,10 @@ function NotificationSection({ type, cfg, onChange, open, onToggle, locations, h
   const [testHost, setTestHost] = useState('')
   const [milestone, setMilestone] = useState(String(cfg.start_milestone ? cfg.start_milestone + (cfg.interval || 0) : 40))
   const [actual, setActual] = useState('')
+  const [gmvRow, setGmvRow] = useState(0)
+  const [gmvActual, setGmvActual] = useState('')
+  const [gmvQty, setGmvQty] = useState('102')
+  const [gmvBonus, setGmvBonus] = useState('1000000')
   const [prevBest, setPrevBest] = useState('65')
   const [newBest, setNewBest] = useState('66')
   const [sending, setSending] = useState(false)
@@ -84,15 +91,21 @@ function NotificationSection({ type, cfg, onChange, open, onToggle, locations, h
   const ms = Number(milestone) || 0
   const qty = type.actualTest ? (Number(actual) || ms) : ms
   const date = jakartaIsoDate(new Date())
-  const text = renderTemplate(cfg.template, templateVars(type.key, cfg, {
+  const rows = cfg.milestones || []
+  const row = rows[Math.min(gmvRow, rows.length - 1)] || { threshold: 0, count: 0 }
+  const gmvValue = gmvActual === '' ? row.threshold : Number(gmvActual) || 0
+  const text = type.gmv ? renderTemplate(cfg.template, gmvTemplateVars(cfg, {
+    hostName: host?.name || 'RANI', locationName: loc?.name || 'Location A', milestone: row.threshold, gmv: gmvValue, qty: Number(gmvQty) || 0, bonus: Number(gmvBonus) || 0, count: row.count, date,
+  })) : renderTemplate(cfg.template, templateVars(type.key, cfg, {
     hostName: host?.name || 'RANI', locationName: loc?.name || 'Location A', milestone: ms, qty: type.hostTest && type.key === 'host_milestone' ? ms : qty,
     previousBest: Number(prevBest) || 0, newBest: Number(newBest) || 0, date,
   }))
   const chatId = type.dest === 'global' ? globalChatId : (loc?.chat_id || '')
-  const conditionsMet = type.bestTest
+  const conditionsMet = type.gmv ? row.threshold > 0 && gmvValue >= row.threshold : type.bestTest
     ? Number(newBest) > Number(prevBest) && Number(newBest) >= (cfg.min_qty || 0)
     : ms >= (cfg.start_milestone || 0) && qty >= ms
   const set = (patch) => onChange({ ...cfg, ...patch })
+  const setRow = (i, patch) => set({ milestones: rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) })
 
   async function send() {
     setSending(true); setResult(null)
@@ -102,6 +115,7 @@ function NotificationSection({ type, cfg, onChange, open, onToggle, locations, h
         vars: {
           host_name: host?.name || '', location_name: loc?.name || '', milestone: String(ms),
           qty: String(type.key === 'host_milestone' ? ms : qty), previous_best: String(Number(prevBest) || 0), new_best: String(Number(newBest) || 0),
+          ...(type.gmv ? { milestone: String(row.threshold), qty: String(Number(gmvQty) || 0), gmv: String(gmvValue), bonus: String(Number(gmvBonus) || 0), count: String(row.count) } : {}),
         },
       })
       setResult({ ok: true, msg: t('page_telegram.test_sent') })
@@ -132,6 +146,21 @@ function NotificationSection({ type, cfg, onChange, open, onToggle, locations, h
           <div className={`grid gap-6 ${showPreview ? 'lg:grid-cols-2' : ''}`}>
             <div className="space-y-4 min-w-0">
               <h3 className="font-semibold text-[var(--text-primary)]">{t('page_telegram.notification_settings')}</h3>
+              {type.gmv && (
+                <div className="space-y-2">
+                  <label className={labelCls}>{t('page_telegram.gmv_milestones_title')}</label>
+                  <div className="grid grid-cols-[1fr,1fr,auto] gap-2 text-[11px] font-medium text-[var(--text-secondary)]"><span>{t('page_telegram.gmv_threshold')}</span><span>{t('page_telegram.celebration_count')}</span><span className="w-6" /></div>
+                  {rows.map((r, i) => (
+                    <div key={i} className="grid grid-cols-[1fr,1fr,auto] gap-2 items-center">
+                      <input type="number" min="1" aria-label={t('page_telegram.gmv_threshold')} value={r.threshold || ''} onChange={(e) => setRow(i, { threshold: Number(e.target.value) })} className={inputCls} />
+                      <input type="number" min="1" max="20" aria-label={t('page_telegram.celebration_count')} value={r.count || ''} onChange={(e) => setRow(i, { count: Number(e.target.value) })} className={inputCls} />
+                      <button type="button" aria-label={t('page_telegram.remove_milestone')} onClick={() => set({ milestones: rows.filter((_, j) => j !== i) })} className="w-6 text-red-600">✕</button>
+                    </div>
+                  ))}
+                  <button type="button" onClick={() => set({ milestones: [...rows, { threshold: (rows[rows.length - 1]?.threshold || 0) + 5000, count: rows[rows.length - 1]?.count || 10 }] })} className="w-full text-sm font-semibold px-3 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50">+ {t('page_telegram.add_milestone')}</button>
+                  <span className="text-[11px] text-[var(--text-secondary)]">{t('page_telegram.gmv_milestones_hint')}</span>
+                </div>
+              )}
               {type.milestones && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -196,7 +225,14 @@ function NotificationSection({ type, cfg, onChange, open, onToggle, locations, h
                     </select>
                   </div>
                 )}
-                {type.bestTest ? (
+                {type.gmv ? (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div><label className={labelCls}>{t('page_telegram.test_gmv_row')}</label><select value={Math.min(gmvRow, rows.length - 1)} onChange={(e) => { setGmvRow(Number(e.target.value)); setGmvActual('') }} className={inputCls}>{rows.map((r, i) => <option key={i} value={i}>{r.threshold} ({r.count}x)</option>)}</select></div>
+                    <div><label className={labelCls}>{t('page_telegram.test_actual_gmv')}</label><input type="number" placeholder={String(row.threshold)} value={gmvActual} onChange={(e) => setGmvActual(e.target.value)} className={inputCls} /></div>
+                    <div><label className={labelCls}>{t('page_telegram.test_actual_qty')}</label><input type="number" value={gmvQty} onChange={(e) => setGmvQty(e.target.value)} className={inputCls} /></div>
+                    <div><label className={labelCls}>{t('page_telegram.test_bonus')}</label><input type="number" value={gmvBonus} onChange={(e) => setGmvBonus(e.target.value)} className={inputCls} /></div>
+                  </div>
+                ) : type.bestTest ? (
                   <div className="grid grid-cols-2 gap-3">
                     <div><label className={labelCls}>{t('page_telegram.previous_best_qty')}</label><input type="number" value={prevBest} onChange={(e) => setPrevBest(e.target.value)} className={inputCls} /></div>
                     <div><label className={labelCls}>{t('page_telegram.new_best_qty')}</label><input type="number" value={newBest} onChange={(e) => setNewBest(e.target.value)} className={inputCls} /></div>
@@ -213,6 +249,12 @@ function NotificationSection({ type, cfg, onChange, open, onToggle, locations, h
                   <label className={labelCls}>{t('page_telegram.message_preview')}</label>
                   <pre className="whitespace-pre-wrap break-words text-sm rounded-lg bg-[var(--table-card-bg)] border border-[var(--table-divider)] p-3 font-sans text-[var(--text-primary)]">{text}</pre>
                 </div>
+                {type.gmv && (
+                  <p className="text-xs text-[var(--text-secondary)] flex justify-between">
+                    <span>{t('page_telegram.official_repetition')}</span>
+                    <span className="font-semibold">{t('page_telegram.n_messages', { count: row.count })}</span>
+                  </p>
+                )}
                 {type.key === 'host_milestone' && (
                   <p className="text-xs text-[var(--text-secondary)] flex justify-between">
                     <span>{t('page_telegram.official_repetition')}</span>

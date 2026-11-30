@@ -92,3 +92,6 @@ export const saveLiveShift = (shift, ranges) => put(`/admin/live/shifts/${shift}
 export const saveLiveLocation = (id, body) => put(`/admin/live/locations/${id}`, body)
 export const saveLiveUrl = (id, live_url) => put(`/admin/live/hosts/${id}/url`, { live_url })
 export const startLive = (id) => post(`/admin/live/hosts/${id}/start`, {})
+
+export const getSeoSettings = () => get('/admin/seo-settings')
+export const saveSeoSettings = (body) => put('/admin/seo-settings', body)

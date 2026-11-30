@@ -71,6 +71,7 @@ const WebsiteHosts = lazy(() => import('./pages/WebsiteHosts'))
 const WebsiteLive = lazy(() => import('./pages/WebsiteLive'))
 const WebsiteContent = lazy(() => import('./pages/WebsiteContent'))
 const ThemeCenter = lazy(() => import('./pages/ThemeCenter'))
+const SeoSettings = lazy(() => import('./pages/SeoSettings'))
 const WebsiteRequests = lazy(() => import('./pages/WebsiteRequests'))
 const Members = lazy(() => import('./pages/Members'))
 const StoreDesign = lazy(() => import('./pages/StoreDesign'))
@@ -225,6 +226,7 @@ export default function App() {
         <Route path="/website/hosts" element={<ProtectedRoute lock><WebsiteHosts /></ProtectedRoute>} />
         <Route path="/website/live" element={<ProtectedRoute lock><WebsiteLive /></ProtectedRoute>} />
         <Route path="/website/content" element={<ProtectedRoute lock><WebsiteContent /></ProtectedRoute>} />
+        <Route path="/website/seo" element={<ProtectedRoute lock><SeoSettings /></ProtectedRoute>} />
         <Route path="/website/theme" element={<ProtectedRoute lock><ThemeCenter /></ProtectedRoute>} />
         <Route path="/website/members" element={<ProtectedRoute lock><Members /></ProtectedRoute>} />
         <Route path="/website/requests" element={<ProtectedRoute lock><WebsiteRequests /></ProtectedRoute>} />

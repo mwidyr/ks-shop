@@ -31,7 +31,7 @@ var tabKeys = []string{
 	"transactions", "payouts", "fees", "reports",
 	"store_profile", "shipping_settings", "hosts", "affiliates", "store_design", "team",
 	"tiktok_accounts", "cek_views", "cek_views_settings", "employee_list", "shift_schedule", "payroll", "bonus_ranking",
-	"website_home", "website_categories", "website_hosts", "website_live", "website_content", "theme", "members",
+	"website_home", "website_categories", "website_hosts", "website_live", "website_content", "website_seo", "theme", "members",
 	"notifications", "integrations", "roles", "audit_logs",
 	"settings",
 }
