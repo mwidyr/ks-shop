@@ -55,6 +55,10 @@ export default function EditOrderModal({ order, onClose, onDone, afterShip = fal
   const isCvs = selectedChain?.chain_type === 'cvs_711' || selectedChain?.chain_type === 'cvs_familymart'
   const storeCodeValid = !isCvs || /^\d{6}$/.test(storeCode)
   const storeCodeCheck = useStoreCodeCheck(selectedChain?.chain_type, storeCode, isCvs)
+
+  useEffect(() => {
+    if (!grouped && storeCodeCheck?.exists) setStoreName(storeCodeCheck.storeName)
+  }, [storeCodeCheck, grouped])
   const defaultHost = items.find((it) => it.hostId)?.hostId || ''
 
   function setItem(idx, patch) { setItems((list) => list.map((it, i) => (i === idx ? { ...it, ...patch } : it))) }
