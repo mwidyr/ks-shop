@@ -187,3 +187,29 @@ func TestEmployeePayrollAgainstDatabase(t *testing.T) {
 		t.Fatalf("ranking is empty: %v", body)
 	}
 }
+
+func TestEmployeeInputResignDateRules(t *testing.T) {
+	ok := func(in employeeInput) employeeInput { in.FullName, in.Nickname, in.PositionID, in.LocationID = "A B", "A", 1, 1; return in }
+	d := "2026-12-10"
+	in := ok(employeeInput{Status: "resigned"})
+	if in.clean() == nil {
+		t.Error("Resigned without a date must be rejected")
+	}
+	in = ok(employeeInput{Status: "fired"})
+	if in.clean() == nil {
+		t.Error("Fired without a date must be rejected")
+	}
+	in = ok(employeeInput{Status: "resigned", ResignDate: &d})
+	if err := in.clean(); err != nil || in.ResignDate == nil {
+		t.Errorf("valid resignation: %v", err)
+	}
+	in = ok(employeeInput{Status: "full_time", ResignDate: &d})
+	if err := in.clean(); err != nil || in.ResignDate != nil {
+		t.Errorf("a working employee keeps no date: %v %v", err, in.ResignDate)
+	}
+	join := "2026-12-20"
+	in = ok(employeeInput{Status: "resigned", ResignDate: &d, JoinDate: &join})
+	if in.clean() == nil {
+		t.Error("resignation before joining must be rejected")
+	}
+}

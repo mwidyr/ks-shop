@@ -51,6 +51,7 @@ type attendanceCounts struct {
 	Off         int  `json:"off"`
 	Unpaid      int  `json:"unpaid"`
 	Leave       int  `json:"leave"`
+	AfterResign int  `json:"after_resign"` // days of the month after the resignation date (not worked, prorated away)
 	DeductBonus bool `json:"deduct_bonus"` // at least one day used a status with "Deduct Attendance Bonus"
 }
 
@@ -60,6 +61,7 @@ type payrollBreakdown struct {
 	OffDays         int     `json:"off_days"`
 	UnpaidDays      int     `json:"unpaid_days"`
 	LeaveDays       int     `json:"leave_days"`
+	ResignDays      int     `json:"resign_days"` // days after the resignation date, deducted like unpaid days
 	UnpaidDeduction float64 `json:"unpaid_deduction"`
 	AttendanceBonus float64 `json:"attendance_bonus"`
 	Qty             int     `json:"qty"` // the linked Host's monthly sales quantity
@@ -159,7 +161,8 @@ func computePayroll(base float64, att attendanceCounts, qty int, gmv float64, qt
 		BaseSalary: base, WorkDays: att.Work, OffDays: att.Off, UnpaidDays: att.Unpaid, LeaveDays: att.Leave,
 		Extra: extra, ExtraNote: note,
 	}
-	b.UnpaidDeduction = math.Round(base / 30 * float64(att.Unpaid))
+	b.ResignDays = att.AfterResign
+	b.UnpaidDeduction = math.Min(base, math.Round(base/30*float64(att.Unpaid+att.AfterResign))) // never more than the salary itself
 	if !att.DeductBonus {
 		b.AttendanceBonus = s.AttendanceAmount
 	}

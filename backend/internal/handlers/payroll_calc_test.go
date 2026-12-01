@@ -71,3 +71,16 @@ func TestComputePayrollFormula(t *testing.T) {
 		t.Fatalf("no-host payroll: bonus %v final %v", b2.Bonus, b2.FinalSalary)
 	}
 }
+
+func TestPayrollProratesDaysAfterResignation(t *testing.T) {
+	// resigned after day 15 of a 31-day month: 16 days are not worked, deducted like unpaid days (base / 30 each)
+	b := computePayroll(3000000, attendanceCounts{Work: 15, AfterResign: 16}, 0, 0, nil, nil, false, 0, "", bonusSettings{})
+	if b.ResignDays != 16 || b.UnpaidDeduction != 1600000 || b.FinalSalary != 1400000 {
+		t.Errorf("prorate: %+v", b)
+	}
+	// unpaid + after-resign days together can never deduct more than the salary
+	b = computePayroll(3000000, attendanceCounts{Unpaid: 20, AfterResign: 31}, 0, 0, nil, nil, false, 0, "", bonusSettings{})
+	if b.UnpaidDeduction != 3000000 || b.FinalSalary != 0 {
+		t.Errorf("cap: %+v", b)
+	}
+}

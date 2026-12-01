@@ -160,13 +160,18 @@ export default function ShiftSchedule() {
     return () => window.removeEventListener('mouseup', up)
   }, [])
 
-  const start = (r, c) => { if (!canEdit) return; dragging.current = true; setMenu(false); setSel({ r1: r, c1: c, r2: r, c2: c }) }
-  const extend = (r, c) => { if (dragging.current) setSel((s) => ({ ...s, r2: r, c2: c })) }
+  const gone = (e, d) => Boolean(e.resign_date) && d > e.resign_date // after the resignation date: not scheduled any more
+  const start = (r, c) => { if (!canEdit || gone(data.employees[r], data.dates[c])) return; dragging.current = true; setMenu(false); setSel({ r1: r, c1: c, r2: r, c2: c }) }
+  const extend = (r, c) => { if (dragging.current && !gone(data.employees[r], data.dates[c])) setSel((s) => ({ ...s, r2: r, c2: c })) }
 
   async function apply(status) {
     if (!box) return
     const changes = []
-    for (let r = box.r1; r <= box.r2; r++) changes.push({ employee_id: data.employees[r].id, dates: data.dates.slice(box.c1, box.c2 + 1), status_id: status.id })
+    for (let r = box.r1; r <= box.r2; r++) {
+      const dates = data.dates.slice(box.c1, box.c2 + 1).filter((d) => !gone(data.employees[r], d))
+      if (dates.length) changes.push({ employee_id: data.employees[r].id, dates, status_id: status.id })
+    }
+    if (changes.length === 0) { setMenu(false); setSel(null); return }
     setMenu(false)
     setError('')
     // optimistic update, saved automatically
@@ -209,10 +214,11 @@ export default function ShiftSchedule() {
             <tbody>
               {data.employees.map((e, r) => (
                 <tr key={e.id}>
-                  <td className="sticky left-0 z-10 bg-[var(--table-card-bg)] px-2 py-1 w-[6.25rem] min-w-[6.25rem] max-w-[6.25rem]"><p className="font-semibold text-[var(--text-primary)] truncate" title={e.full_name}>{e.nickname}</p><p className="text-[9px] text-[var(--text-secondary)] truncate">{e.location}</p></td>
+                  <td className="sticky left-0 z-10 bg-[var(--table-card-bg)] px-2 py-1 w-[6.25rem] min-w-[6.25rem] max-w-[6.25rem]"><p className="font-semibold text-[var(--text-primary)] truncate" title={e.full_name}>{e.nickname}</p><p className="text-[9px] text-[var(--text-secondary)] truncate">{e.location}</p>{e.resign_date && <p className="text-[9px] text-red-600 truncate" title={e.resign_date}>→ {e.resign_date}</p>}</td>
                   {data.dates.map((d, c) => {
                     const st = statusById[e.records[d]] || defaultStatus
                     const isToday = d === todayIso
+                    if (gone(e, d)) return <td key={d} className="p-0"><div className="h-10 w-7 rounded-full bg-[var(--table-header-bg)] opacity-40" title={t('page_employee.after_resign')} /></td>
                     return (
                       <td key={d} onMouseDown={() => start(r, c)} onMouseEnter={() => extend(r, c)} className={`p-0 ${isToday ? 'bg-[var(--table-row-hover)]' : ''}`}>
                         <div className={`h-10 w-7 flex items-center justify-center rounded-full text-[11px] font-bold overflow-hidden ${canEdit ? 'cursor-pointer' : ''} ${inSel(r, c) ? 'ring-2 ring-brand-600' : ''}`}

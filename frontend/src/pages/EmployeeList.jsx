@@ -8,10 +8,11 @@ import DateInput from '../components/DateInput'
 import { jakartaIsoDate } from '../utils/jakartaDate'
 import { EMPLOYEE_STATUSES, employeeRowStyle, employeeDotStyle, statusLabel } from '../utils/employeeUi'
 
+const INACTIVE = new Set(['resigned', 'fired']) // these statuses need a Resignation Date
 const inputCls = 'border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white w-full'
 const emptyForm = {
   full_name: '', nickname: '', mbti: '', birthday: '', nik: '', address: '', position_id: '', location_id: '', host_id: '', whatsapp: '',
-  status: 'full_time', join_date: '', bank_holder: '', bank_name: '', bank_account: '', emergency_name: '', emergency_number: '',
+  status: 'full_time', join_date: '', resign_date: '', bank_holder: '', bank_name: '', bank_account: '', emergency_name: '', emergency_number: '',
 }
 
 function Field({ label, required, children }) {
@@ -48,7 +49,7 @@ function EmployeeForm({ employee, meta, onClose, onSaved }) {
       setForm({
         full_name: d.full_name, nickname: d.nickname, mbti: d.mbti, birthday: d.birthday || '', nik: d.nik, address: d.address,
         position_id: String(d.position_id), location_id: String(d.location_id), host_id: d.host_id ? String(d.host_id) : '', whatsapp: d.whatsapp,
-        status: d.status, join_date: d.join_date || '', bank_holder: d.bank_holder, bank_name: d.bank_name, bank_account: d.bank_account,
+        status: d.status, join_date: d.join_date || '', resign_date: d.resign_date || '', bank_holder: d.bank_holder, bank_name: d.bank_name, bank_account: d.bank_account,
         emergency_name: d.emergency_name, emergency_number: d.emergency_number,
       })
       setLoading(false)
@@ -72,9 +73,10 @@ function EmployeeForm({ employee, meta, onClose, onSaved }) {
 
   async function submit(e) {
     e.preventDefault()
-    setBusy(true)
     setError('')
-    const body = { ...form, position_id: Number(form.position_id), location_id: Number(form.location_id), host_id: form.host_id ? Number(form.host_id) : null, birthday: form.birthday || null, join_date: form.join_date || null }
+    if (INACTIVE.has(form.status) && !form.resign_date) { setError(t('page_employee.resign_date_required')); return }
+    setBusy(true)
+    const body = { ...form, position_id: Number(form.position_id), location_id: Number(form.location_id), host_id: form.host_id ? Number(form.host_id) : null, birthday: form.birthday || null, join_date: form.join_date || null, resign_date: INACTIVE.has(form.status) ? (form.resign_date || null) : null }
     try {
       if (isEdit) await updateEmployee(employee.id, body)
       else await createEmployee(body)
@@ -124,6 +126,12 @@ function EmployeeForm({ employee, meta, onClose, onSaved }) {
                 <select value={form.status} onChange={set('status')} className={inputCls}>{EMPLOYEE_STATUSES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
               </Field>
               <Field label={t('page_employee.join_date')}><DateInput value={form.join_date} onChange={(v) => setForm((f) => ({ ...f, join_date: v }))} className={inputCls} /></Field>
+              {INACTIVE.has(form.status) && (
+                <Field label={`${t('page_employee.resign_date')} *`}>
+                  <DateInput value={form.resign_date} onChange={(v) => setForm((f) => ({ ...f, resign_date: v }))} className={inputCls} />
+                  <p className="text-[11px] text-[var(--text-secondary)] mt-1">{t('page_employee.resign_date_hint')}</p>
+                </Field>
+              )}
               <p className="sm:col-span-2 text-xs text-[var(--text-secondary)]">{t('page_employee.location_hint')}</p>
             </Section>
             {sensitive ? (
@@ -188,7 +196,7 @@ function PositionSettings({ positions, onClose, onChanged }) {
 const EXPORT_COLUMNS = [
   ['Employee ID', 'emp_code'], ['Full Name', 'full_name'], ['Nickname', 'nickname'], ['MBTI', 'mbti'], ['Birthday', 'birthday'], ['ID Number (NIK)', 'nik'],
   ['Address', 'address'], ['Position', 'position'], ['Location', 'location'], ['Linked to Host', 'host_name'], ['WhatsApp', 'whatsapp'], ['Status', 'status'],
-  ['Join Date', 'join_date'], ['Account Holder Name', 'bank_holder'], ['Bank Name', 'bank_name'], ['Bank Account Number', 'bank_account'],
+  ['Join Date', 'join_date'], ['Resign Date', 'resign_date'], ['Account Holder Name', 'bank_holder'], ['Bank Name', 'bank_name'], ['Bank Account Number', 'bank_account'],
   ['Emergency Contact Name', 'emergency_name'], ['Emergency Contact Number', 'emergency_number'],
 ]
 const TEXT_COLUMNS = new Set(['nik', 'bank_account', 'whatsapp', 'emergency_number'])
@@ -257,7 +265,7 @@ export default function EmployeeList() {
         return {
           emp_code: pick('Employee ID'), full_name: pick('Full Name'), nickname: pick('Nickname'), mbti: pick('MBTI'), birthday: pick('Birthday'), nik: pick('ID Number (NIK)'),
           address: pick('Address'), position: pick('Position'), location: pick('Location'), host: pick('Linked to Host'), whatsapp: pick('WhatsApp'),
-          status: statusFromCell(pick('Status')), join_date: pick('Join Date'), bank_holder: pick('Account Holder Name'), bank_name: pick('Bank Name'),
+          status: statusFromCell(pick('Status')), join_date: pick('Join Date'), resign_date: pick('Resign Date'), bank_holder: pick('Account Holder Name'), bank_name: pick('Bank Name'),
           bank_account: pick('Bank Account Number'), emergency_name: pick('Emergency Contact Name'), emergency_number: pick('Emergency Contact Number'),
         }
       }).filter((r) => r.full_name || r.emp_code)
@@ -322,7 +330,7 @@ export default function EmployeeList() {
                   <td className="p-3"><span className="inline-block rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold">{e.location}</span></td>
                   <td className="p-3 font-mono text-xs">{e.whatsapp || '—'}</td>
                   <td className="p-3"><span className="inline-block w-2 h-2 rounded-full mr-1.5" style={employeeDotStyle(e.status)} />{statusLabel(e.status)}</td>
-                  <td className="p-3 whitespace-nowrap">{e.join_date || '—'}</td>
+                  <td className="p-3 whitespace-nowrap">{e.join_date || '—'}{e.resign_date && <span className="block text-[11px] text-[var(--text-secondary)]">→ {e.resign_date}</span>}</td>
                   <td className="p-3 text-gray-400">{expanded === e.id ? '▴' : '▾'}</td>
                 </tr>
                 {expanded === e.id && (

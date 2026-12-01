@@ -158,6 +158,7 @@ type employeeRow struct {
 	Whatsapp   string  `json:"whatsapp"`
 	Status     string  `json:"status"`
 	JoinDate   *string `json:"join_date"`
+	ResignDate *string `json:"resign_date"`
 	MBTI       string  `json:"mbti"`
 	Birthday   *string `json:"birthday"`
 	HostID     *int    `json:"host_id"`
@@ -178,7 +179,7 @@ type employeeDetail struct {
 
 const employeeSelect = `
 	SELECT e.id, e.emp_code, e.full_name, e.nickname, e.position_id, p.name, e.location_id, l.name, e.whatsapp, e.status,
-	       e.join_date::text, e.mbti, e.birthday::text, e.host_id, h.name,
+	       e.join_date::text, e.resign_date::text, e.mbti, e.birthday::text, e.host_id, h.name,
 	       e.nik, e.address, e.bank_holder, e.bank_name, e.bank_account, e.emergency_name, e.emergency_number
 	FROM employees e
 	JOIN employee_positions p ON p.id = e.position_id
@@ -188,7 +189,7 @@ const employeeSelect = `
 func scanEmployee(rows pgx.Rows, sensitive bool) (employeeDetail, error) {
 	var d employeeDetail
 	err := rows.Scan(&d.ID, &d.EmpCode, &d.FullName, &d.Nickname, &d.PositionID, &d.Position, &d.LocationID, &d.Location, &d.Whatsapp, &d.Status,
-		&d.JoinDate, &d.MBTI, &d.Birthday, &d.HostID, &d.HostName,
+		&d.JoinDate, &d.ResignDate, &d.MBTI, &d.Birthday, &d.HostID, &d.HostName,
 		&d.NIK, &d.Address, &d.BankHolder, &d.BankName, &d.BankAccount, &d.EmergencyName, &d.EmergencyNumber)
 	d.CanSeeSensitive = sensitive
 	if !sensitive {
@@ -294,6 +295,7 @@ type employeeInput struct {
 	Whatsapp        string  `json:"whatsapp"`
 	Status          string  `json:"status"`
 	JoinDate        *string `json:"join_date"`
+	ResignDate      *string `json:"resign_date"`
 	BankHolder      string  `json:"bank_holder"`
 	BankName        string  `json:"bank_name"`
 	BankAccount     string  `json:"bank_account"`
@@ -328,10 +330,24 @@ func (in *employeeInput) clean() error {
 	if in.JoinDate, err = optDate(in.JoinDate); err != nil {
 		return err
 	}
+	if in.ResignDate, err = optDate(in.ResignDate); err != nil {
+		return err
+	}
+	switch {
+	case employeeInactive[in.Status] && in.ResignDate == nil:
+		return errors.New("Resignation Date is required when the status is Resigned or Fired")
+	case !employeeInactive[in.Status]:
+		in.ResignDate = nil // a working employee has no resignation date
+	case in.JoinDate != nil && *in.ResignDate < *in.JoinDate:
+		return errors.New("Resignation Date cannot be before the Join Date")
+	}
 	return nil
 }
 
-const employeeWriteCols = `full_name=$1, nickname=$2, mbti=$3, birthday=$4::date, position_id=$5, location_id=$6, host_id=$7, whatsapp=$8, status=$9, join_date=$10::date`
+const employeeWriteCols = `full_name=$1, nickname=$2, mbti=$3, birthday=$4::date, position_id=$5, location_id=$6, host_id=$7, whatsapp=$8, status=$9, join_date=$10::date, resign_date=$11::date`
+
+// employeeInactive: the statuses that need a Resignation Date.
+var employeeInactive = map[string]bool{"resigned": true, "fired": true}
 
 func (h *EmployeeHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var in employeeInput
@@ -349,10 +365,10 @@ func (h *EmployeeHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var id int
 	var code string
 	err := h.DB.QueryRow(r.Context(), `
-		INSERT INTO employees (full_name, nickname, mbti, birthday, position_id, location_id, host_id, whatsapp, status, join_date,
+		INSERT INTO employees (full_name, nickname, mbti, birthday, position_id, location_id, host_id, whatsapp, status, join_date, resign_date,
 		                       nik, address, bank_holder, bank_name, bank_account, emergency_name, emergency_number)
-		VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,$10::date,$11,$12,$13,$14,$15,$16,$17) RETURNING id, emp_code`,
-		in.FullName, in.Nickname, in.MBTI, in.Birthday, in.PositionID, in.LocationID, in.HostID, in.Whatsapp, in.Status, in.JoinDate,
+		VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,$10::date,$11::date,$12,$13,$14,$15,$16,$17,$18) RETURNING id, emp_code`,
+		in.FullName, in.Nickname, in.MBTI, in.Birthday, in.PositionID, in.LocationID, in.HostID, in.Whatsapp, in.Status, in.JoinDate, in.ResignDate,
 		in.NIK, in.Address, in.BankHolder, in.BankName, in.BankAccount, in.EmergencyName, in.EmergencyNumber).Scan(&id, &code)
 	if err != nil {
 		respondError(w, http.StatusBadRequest, "failed to save employee (check position, location and host)")
@@ -375,8 +391,8 @@ func (h *EmployeeHandler) Update(w http.ResponseWriter, r *http.Request) {
 	var ct int64
 	if canSeeSensitiveEmployee(appmw.GetClaims(r).Role) {
 		tag, err := h.DB.Exec(r.Context(), `UPDATE employees SET `+employeeWriteCols+`,
-			nik=$11, address=$12, bank_holder=$13, bank_name=$14, bank_account=$15, emergency_name=$16, emergency_number=$17, updated_at=now() WHERE id=$18`,
-			in.FullName, in.Nickname, in.MBTI, in.Birthday, in.PositionID, in.LocationID, in.HostID, in.Whatsapp, in.Status, in.JoinDate,
+			nik=$12, address=$13, bank_holder=$14, bank_name=$15, bank_account=$16, emergency_name=$17, emergency_number=$18, updated_at=now() WHERE id=$19`,
+			in.FullName, in.Nickname, in.MBTI, in.Birthday, in.PositionID, in.LocationID, in.HostID, in.Whatsapp, in.Status, in.JoinDate, in.ResignDate,
 			in.NIK, in.Address, in.BankHolder, in.BankName, in.BankAccount, in.EmergencyName, in.EmergencyNumber, id)
 		if err != nil {
 			respondError(w, http.StatusBadRequest, "failed to save employee (check position, location and host)")
@@ -384,8 +400,8 @@ func (h *EmployeeHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		ct = tag.RowsAffected()
 	} else { // sensitive columns are left exactly as they are
-		tag, err := h.DB.Exec(r.Context(), `UPDATE employees SET `+employeeWriteCols+`, updated_at=now() WHERE id=$11`,
-			in.FullName, in.Nickname, in.MBTI, in.Birthday, in.PositionID, in.LocationID, in.HostID, in.Whatsapp, in.Status, in.JoinDate, id)
+		tag, err := h.DB.Exec(r.Context(), `UPDATE employees SET `+employeeWriteCols+`, updated_at=now() WHERE id=$12`,
+			in.FullName, in.Nickname, in.MBTI, in.Birthday, in.PositionID, in.LocationID, in.HostID, in.Whatsapp, in.Status, in.JoinDate, in.ResignDate, id)
 		if err != nil {
 			respondError(w, http.StatusBadRequest, "failed to save employee (check position, location and host)")
 			return
@@ -505,11 +521,11 @@ func (h *EmployeeHandler) Import(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if id != 0 {
-			q := `UPDATE employees SET ` + employeeWriteCols + `, updated_at=now() WHERE id=$11`
-			args := []any{in.FullName, in.Nickname, in.MBTI, in.Birthday, in.PositionID, in.LocationID, in.HostID, in.Whatsapp, in.Status, in.JoinDate, id}
+			q := `UPDATE employees SET ` + employeeWriteCols + `, updated_at=now() WHERE id=$12`
+			args := []any{in.FullName, in.Nickname, in.MBTI, in.Birthday, in.PositionID, in.LocationID, in.HostID, in.Whatsapp, in.Status, in.JoinDate, in.ResignDate, id}
 			if sensitive {
-				q = `UPDATE employees SET ` + employeeWriteCols + `, nik=$11, address=$12, bank_holder=$13, bank_name=$14, bank_account=$15, emergency_name=$16, emergency_number=$17, updated_at=now() WHERE id=$18`
-				args = []any{in.FullName, in.Nickname, in.MBTI, in.Birthday, in.PositionID, in.LocationID, in.HostID, in.Whatsapp, in.Status, in.JoinDate,
+				q = `UPDATE employees SET ` + employeeWriteCols + `, nik=$12, address=$13, bank_holder=$14, bank_name=$15, bank_account=$16, emergency_name=$17, emergency_number=$18, updated_at=now() WHERE id=$19`
+				args = []any{in.FullName, in.Nickname, in.MBTI, in.Birthday, in.PositionID, in.LocationID, in.HostID, in.Whatsapp, in.Status, in.JoinDate, in.ResignDate,
 					in.NIK, in.Address, in.BankHolder, in.BankName, in.BankAccount, in.EmergencyName, in.EmergencyNumber, id}
 			}
 			if _, err := tx.Exec(ctx, q, args...); err != nil {
@@ -520,10 +536,10 @@ func (h *EmployeeHandler) Import(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO employees (full_name, nickname, mbti, birthday, position_id, location_id, host_id, whatsapp, status, join_date,
+			INSERT INTO employees (full_name, nickname, mbti, birthday, position_id, location_id, host_id, whatsapp, status, join_date, resign_date,
 			                       nik, address, bank_holder, bank_name, bank_account, emergency_name, emergency_number)
-			VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,$10::date,$11,$12,$13,$14,$15,$16,$17)`,
-			in.FullName, in.Nickname, in.MBTI, in.Birthday, in.PositionID, in.LocationID, in.HostID, in.Whatsapp, in.Status, in.JoinDate,
+			VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,$10::date,$11::date,$12,$13,$14,$15,$16,$17,$18)`,
+			in.FullName, in.Nickname, in.MBTI, in.Birthday, in.PositionID, in.LocationID, in.HostID, in.Whatsapp, in.Status, in.JoinDate, in.ResignDate,
 			in.NIK, in.Address, in.BankHolder, in.BankName, in.BankAccount, in.EmergencyName, in.EmergencyNumber); err != nil {
 			errs = append(errs, importError{line, "could not save this row"})
 			continue

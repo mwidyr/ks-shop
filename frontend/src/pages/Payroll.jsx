@@ -24,6 +24,7 @@ function printPayslip(row, month, t, lang) {
   const shortDate = now.toLocaleDateString('en-GB', { timeZone: 'Asia/Jakarta' })
   const items = [
     ['base_salary', fmtIDR(d.base_salary)], ['work_days', d.work_days], ['off_days', d.off_days], ['unpaid_days', d.unpaid_days], ['leave_days', d.leave_days],
+    ...(d.resign_days ? [['resign_days', d.resign_days]] : []),
     ['unpaid_deduction', `-${fmtIDR(d.unpaid_deduction)}`], ['attendance_bonus', fmtIDR(d.attendance_bonus)], ['qty_bonus', fmtIDR(d.qty_bonus)],
     ['gmv_bonus', fmtIDR(d.gmv_bonus)], ['daily_bonus', fmtIDR(d.daily_bonus)],
   ].map(([k, v]) => [t(`page_employee.${k}`), v])
@@ -72,6 +73,7 @@ function Detail({ row, month, canEdit, onChanged }) {
   useEffect(() => { setExtra(String(d.extra || 0)); setNote(d.extra_note || '') }, [d.extra, d.extra_note])
   const lines = [
     ['base_salary', fmtIDR(d.base_salary)], ['work_days', d.work_days], ['off_days', d.off_days], ['unpaid_days', d.unpaid_days], ['leave_days', d.leave_days],
+    ...(d.resign_days ? [['resign_days', d.resign_days]] : []),
     ['unpaid_deduction', fmtIDR(d.unpaid_deduction)], ['attendance_bonus', fmtIDR(d.attendance_bonus)], ['qty_bonus', fmtIDR(d.qty_bonus)],
     ['gmv_bonus', fmtIDR(d.gmv_bonus)], ['daily_bonus', fmtIDR(d.daily_bonus)],
   ]

@@ -42,11 +42,12 @@ func (h *EmployeeHandler) loadStatuses(r *http.Request) []attendanceStatus {
 }
 
 type scheduleEmployee struct {
-	ID       int            `json:"id"`
-	Nickname string         `json:"nickname"`
-	FullName string         `json:"full_name"`
-	Location string         `json:"location"`
-	Records  map[string]int `json:"records"` // only dates that differ from the default status
+	ID         int            `json:"id"`
+	Nickname   string         `json:"nickname"`
+	FullName   string         `json:"full_name"`
+	Location   string         `json:"location"`
+	ResignDate *string        `json:"resign_date"` // days after it are not part of the schedule
+	Records    map[string]int `json:"records"`     // only dates that differ from the default status
 }
 
 // Schedule returns one month for the employees of a Location (or all). A date without a record is the default status (Working).
@@ -62,14 +63,17 @@ func (h *EmployeeHandler) Schedule(w http.ResponseWriter, r *http.Request) {
 	for d := start; d.Before(end); d = d.AddDate(0, 0, 1) {
 		dates = append(dates, d.Format("2006-01-02"))
 	}
-	conds, args := []string{"(e.status IN ('full_time','probationary') OR EXISTS (SELECT 1 FROM attendance_records ar WHERE ar.employee_id = e.id AND ar.work_date >= $1::date AND ar.work_date < $2::date))",
+	// Active, or still employed during / after this month (resign date), or - for an Inactive employee without a date - records this month.
+	// Once the resignation date is before the month, the employee is gone from it whatever records exist; the records stay in the database.
+	conds, args := []string{"(e.status IN ('full_time','probationary') OR e.resign_date >= $1::date OR (e.resign_date IS NULL AND EXISTS (SELECT 1 FROM attendance_records ar WHERE ar.employee_id = e.id AND ar.work_date >= $1::date AND ar.work_date < $2::date)))",
+		"(e.resign_date IS NULL OR e.resign_date >= $1::date)",
 		"(e.join_date IS NULL OR e.join_date < $2::date)"}, []any{first, end.Format("2006-01-02")}
 	if id, err := strconv.Atoi(r.URL.Query().Get("location_id")); err == nil {
 		args = append(args, id)
 		conds = append(conds, "e.location_id = $"+strconv.Itoa(len(args)))
 	}
 	rows, err := h.DB.Query(ctx, `
-		SELECT e.id, e.nickname, e.full_name, l.name FROM employees e JOIN employee_locations l ON l.id = e.location_id
+		SELECT e.id, e.nickname, e.full_name, l.name, e.resign_date::text FROM employees e JOIN employee_locations l ON l.id = e.location_id
 		WHERE `+strings.Join(conds, " AND ")+` ORDER BY l.is_default DESC, l.name, e.id`, args...)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to load employees")
@@ -80,7 +84,7 @@ func (h *EmployeeHandler) Schedule(w http.ResponseWriter, r *http.Request) {
 	ids := []int{}
 	for rows.Next() {
 		var e scheduleEmployee
-		if rows.Scan(&e.ID, &e.Nickname, &e.FullName, &e.Location) == nil {
+		if rows.Scan(&e.ID, &e.Nickname, &e.FullName, &e.Location, &e.ResignDate) == nil {
 			e.Records = map[string]int{}
 			index[e.ID] = len(emps)
 			emps = append(emps, e)
@@ -140,6 +144,28 @@ func (h *EmployeeHandler) SaveSchedule(w http.ResponseWriter, r *http.Request) {
 	if cells == 0 || cells > 5000 {
 		respondError(w, http.StatusBadRequest, "between 1 and 5000 cells per save")
 		return
+	}
+	// no schedule after an employee's resignation date
+	resign := map[int]string{}
+	if rr, err := h.DB.Query(ctx, `SELECT id, resign_date::text FROM employees WHERE resign_date IS NOT NULL`); err == nil {
+		for rr.Next() {
+			var id int
+			var d string
+			if rr.Scan(&id, &d) == nil {
+				resign[id] = d
+			}
+		}
+		rr.Close()
+	}
+	for _, c := range req.Changes {
+		if last, ok := resign[c.EmployeeID]; ok {
+			for _, d := range c.Dates {
+				if d > last {
+					respondError(w, http.StatusBadRequest, "cannot schedule an employee after the resignation date ("+last+")")
+					return
+				}
+			}
+		}
 	}
 	tx, err := h.DB.Begin(ctx)
 	if err != nil {

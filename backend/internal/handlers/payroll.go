@@ -176,6 +176,7 @@ type payrollEmp struct {
 	HostName   *string
 	Position   string
 	Whatsapp   string
+	ResignDate *string // last working day of an Inactive employee: later days of its month are prorated away
 }
 
 type payrollResult struct {
@@ -190,10 +191,10 @@ type payrollResult struct {
 // payrollEmployees: employees active in `month` (Full-time / Probationary, already joined) plus anyone who has a payroll record that month.
 func (h *EmployeeHandler) payrollEmployees(ctx context.Context, first, nextFirst string) ([]payrollEmp, error) {
 	rows, err := h.DB.Query(ctx, `
-		SELECT e.id, e.emp_code, e.nickname, e.full_name, l.name, l.id, e.host_id, ho.name, COALESCE(po.name,''), COALESCE(e.whatsapp,'')
+		SELECT e.id, e.emp_code, e.nickname, e.full_name, l.name, l.id, e.host_id, ho.name, COALESCE(po.name,''), COALESCE(e.whatsapp,''), e.resign_date::text
 		FROM employees e JOIN employee_locations l ON l.id = e.location_id LEFT JOIN hosts ho ON ho.id = e.host_id LEFT JOIN employee_positions po ON po.id = e.position_id
 		WHERE (e.join_date IS NULL OR e.join_date < $2::date)
-		  AND (e.status IN ('full_time','probationary') OR EXISTS (SELECT 1 FROM payroll_records pr WHERE pr.employee_id = e.id AND pr.month = $1::date))
+		  AND (e.status IN ('full_time','probationary') OR e.resign_date >= $1::date OR EXISTS (SELECT 1 FROM payroll_records pr WHERE pr.employee_id = e.id AND pr.month = $1::date))
 		ORDER BY l.is_default DESC, l.name, e.id`, first, nextFirst)
 	if err != nil {
 		return nil, err
@@ -202,7 +203,7 @@ func (h *EmployeeHandler) payrollEmployees(ctx context.Context, first, nextFirst
 	var out []payrollEmp
 	for rows.Next() {
 		var e payrollEmp
-		if err := rows.Scan(&e.ID, &e.EmpCode, &e.Nickname, &e.FullName, &e.Location, &e.LocationID, &e.HostID, &e.HostName, &e.Position, &e.Whatsapp); err != nil {
+		if err := rows.Scan(&e.ID, &e.EmpCode, &e.Nickname, &e.FullName, &e.Location, &e.LocationID, &e.HostID, &e.HostName, &e.Position, &e.Whatsapp, &e.ResignDate); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -282,14 +283,37 @@ func (h *EmployeeHandler) computeMonth(ctx context.Context, first string, start 
 	}
 	sr.Close()
 	daysInMonth := int(start.AddDate(0, 1, 0).Sub(start).Hours() / 24)
+	// Days after an employee's resignation date are not worked: they are left out of the attendance below and prorated away.
+	lastDay := map[int]string{}
+	afterResign := map[int]int{}
+	for _, e := range emps {
+		if e.ResignDate == nil {
+			continue
+		}
+		lastDay[e.ID] = *e.ResignDate
+		if rd, err := time.Parse("2006-01-02", *e.ResignDate); err == nil {
+			n := daysInMonth - (rd.Day()) // resign on day 15 of 31: 16 days gone
+			switch {
+			case rd.Before(start):
+				n = daysInMonth
+			case !rd.Before(start.AddDate(0, 1, 0)):
+				n = 0
+			}
+			afterResign[e.ID] = n
+		}
+	}
 	override := map[int][]int{} // employee -> status ids of the non-default dates
-	ar, err := h.DB.Query(ctx, `SELECT employee_id, status_id FROM attendance_records WHERE employee_id = ANY($1) AND work_date >= $2::date AND work_date < $3::date`, ids, first, nextFirst)
+	ar, err := h.DB.Query(ctx, `SELECT employee_id, status_id, work_date::text FROM attendance_records WHERE employee_id = ANY($1) AND work_date >= $2::date AND work_date < $3::date`, ids, first, nextFirst)
 	if err != nil {
 		return nil, err
 	}
 	for ar.Next() {
 		var id, sid int
-		if ar.Scan(&id, &sid) == nil {
+		var day string
+		if ar.Scan(&id, &sid, &day) == nil {
+			if last, ok := lastDay[id]; ok && day > last {
+				continue
+			}
 			override[id] = append(override[id], sid)
 		}
 	}
@@ -362,7 +386,7 @@ func (h *EmployeeHandler) computeMonth(ctx context.Context, first string, start 
 			count(statuses[sid], 1)
 		}
 		if def.ID != 0 { // no default status = dates nobody changed are not counted at all
-			count(def, daysInMonth-len(override[id]))
+			count(def, daysInMonth-afterResign[id]-len(override[id]))
 		}
 		var qty int
 		var gmv float64
@@ -371,6 +395,7 @@ func (h *EmployeeHandler) computeMonth(ctx context.Context, first string, start 
 		if res.HostID != nil {
 			qty, gmv, daily, dailyGMV = qtyByHost[*res.HostID], gmvByHost[*res.HostID], dailyByHost[*res.HostID], dailyGMVByHost[*res.HostID]
 		}
+		att.AfterResign = afterResign[id]
 		res.payrollBreakdown = computePayroll(base[id], att, qty, gmv, daily, dailyGMV, res.HostID != nil, rec.extra, rec.note, settings)
 	}
 	return out, nil
