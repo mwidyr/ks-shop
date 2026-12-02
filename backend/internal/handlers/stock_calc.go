@@ -29,19 +29,29 @@ import (
 // orderedStatuses are the order statuses whose items still count as "Ordered" (not yet shipped).
 const orderedStatusesSQL = `('pending','processing','ready_to_ship')`
 
+// notYetDeductedSQL is true for an order (alias) whose shipment has NOT lowered Actual yet. An order that went back to
+// Pending after it had shipped (Expired Label Reprocessing > Remove all from batch) keeps its deduction, so it must not be
+// counted as Ordered a second time: Actual already excludes it.
+func notYetDeductedSQL(orderAlias string) string {
+	return `NOT EXISTS (SELECT 1 FROM stock_movements smd WHERE smd.order_id = ` + orderAlias + `.id AND smd.event_type = 'shipment_deducted')`
+}
+
+// The same condition for alias o, for use inside constants (a function call is not constant).
+const notYetDeductedO = `NOT EXISTS (SELECT 1 FROM stock_movements smd WHERE smd.order_id = o.id AND smd.event_type = 'shipment_deducted')`
+
 // orderedByVariantSQL is a derived table (variant_id, qty) of the quantity customers have ordered
 // but not yet had shipped - join it as `LEFT JOIN <this> rv ON rv.variant_id = pv.id` and read
 // COALESCE(rv.qty, 0).
 const orderedByVariantSQL = `(
 	SELECT oi.variant_id, SUM(oi.qty) AS qty
 	FROM order_items oi JOIN orders o ON o.id = oi.order_id
-	WHERE o.status IN ` + orderedStatusesSQL + `
+	WHERE o.status IN ` + orderedStatusesSQL + ` AND ` + notYetDeductedO + `
 	GROUP BY oi.variant_id)`
 
 // orderedForVariantSQL is the scalar form for a single variant expression (e.g. "pv.id").
 func orderedForVariantSQL(variantExpr string) string {
 	return `COALESCE((SELECT SUM(oiq.qty) FROM order_items oiq JOIN orders oq ON oq.id = oiq.order_id
-		WHERE oiq.variant_id = ` + variantExpr + ` AND oq.status IN ` + orderedStatusesSQL + `), 0)`
+		WHERE oiq.variant_id = ` + variantExpr + ` AND oq.status IN ` + orderedStatusesSQL + ` AND ` + notYetDeductedSQL("oq") + `), 0)`
 }
 
 // availableStock is what can still be promised to customers (may be negative = oversold).

@@ -543,7 +543,7 @@ func (h *ShippingWorkbenchHandler) ExportRows(w http.ResponseWriter, r *http.Req
 			if provider == "courier" {
 				statuses = `IN ('pending','processing','ready_to_ship')`
 			}
-			cond = ` AND o.status ` + statuses + ` AND o.label_expired_at IS NULL AND o.label_reissued_at IS NULL AND NOT EXISTS (SELECT 1 FROM order_export_log x WHERE x.order_id = o.id AND x.kind = '` + kind + `')`
+			cond = ` AND o.status ` + statuses + ` AND o.label_expired_at IS NULL AND o.label_reissued_at IS NULL AND NOT EXISTS (SELECT 1 FROM order_export_log x WHERE x.order_id = o.id AND x.kind = '` + kind + `' AND (x.batch_id IS NULL OR x.batch_id = sbo.batch_id))`
 		}
 	}
 	idRows, err := h.DB.Query(ctx, `
@@ -1001,4 +1001,140 @@ func (h *ShippingWorkbenchHandler) Expired(w http.ResponseWriter, r *http.Reques
 		out[i].Orders = append(out[i].Orders, o)
 	}
 	respondJSON(w, http.StatusOK, map[string]any{"batches": out})
+}
+
+// RemoveExpiredFromBatch handles POST /shipping-workbench/batches/{id}/expired/remove-all (Expired Label Reprocessing): every
+// order of this batch that is waiting for a new 7-ELEVEN number or for the priority 3PL file leaves the batch and goes
+// back to Pending, in one go. Inventory is not touched: nothing is added to or taken from stock. An order that had already
+// shipped keeps its stock deduction and its final FIFO cost (both are booked once per order, so shipping it again later
+// books nothing twice); one that had not shipped gives its reserved FIFO cost back, like Remove from batch. Merged
+// siblings travel together; a group with a member that is no longer in a status this can move is skipped whole.
+// Only for Management / SPV / Warehouse (and Admin), like Remove from batch.
+func (h *ShippingWorkbenchHandler) RemoveExpiredFromBatch(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "invalid batch id")
+		return
+	}
+	claims := appmw.GetClaims(r)
+	if claims.Role != "management" && claims.Role != "spv" && claims.Role != "warehouse" && claims.Role != "super_user" {
+		respondError(w, http.StatusForbidden, "hanya Management, SPV, dan Warehouse yang bisa mengeluarkan order dari batch")
+		return
+	}
+	ctx := r.Context()
+	tx, err := h.DB.Begin(ctx)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	defer tx.Rollback(ctx)
+	var batchNo string
+	if err := tx.QueryRow(ctx, `SELECT batch_no FROM shipping_batches WHERE id=$1`, id).Scan(&batchNo); err != nil {
+		respondError(w, http.StatusNotFound, "batch not found")
+		return
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT o.id FROM shipping_batch_orders sbo JOIN orders o ON o.id = sbo.order_id
+		WHERE sbo.batch_id = $1 AND (o.label_expired_at IS NOT NULL OR o.label_reissued_at IS NOT NULL) ORDER BY sbo.seq`, id)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to load orders")
+		return
+	}
+	var targets []int
+	for rows.Next() {
+		var oid int
+		if rows.Scan(&oid) == nil {
+			targets = append(targets, oid)
+		}
+	}
+	rows.Close()
+
+	done := map[int]bool{}
+	removed := 0
+	skipped := []string{}
+	for _, oid := range targets {
+		if done[oid] {
+			continue
+		}
+		group := []int{oid}
+		grows, err := tx.Query(ctx, `
+			SELECT m2.order_id FROM order_shipment_group_members m1
+			JOIN order_shipment_group_members m2 ON m2.group_id = m1.group_id AND m2.order_id <> m1.order_id
+			WHERE m1.order_id=$1`, oid)
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "failed to load orders")
+			return
+		}
+		for grows.Next() {
+			var sid int
+			if grows.Scan(&sid) == nil {
+				group = append(group, sid)
+			}
+		}
+		grows.Close()
+		// check the whole group first, so a refusal changes nothing of it
+		status := map[int]string{}
+		orderNo := map[int]string{}
+		ok := true
+		for _, gid := range group {
+			var st, no string
+			if err := tx.QueryRow(ctx, `SELECT status, order_no FROM orders WHERE id=$1 FOR UPDATE`, gid).Scan(&st, &no); err != nil {
+				respondError(w, http.StatusInternalServerError, "failed to load orders")
+				return
+			}
+			status[gid], orderNo[gid] = st, no
+			if st != "processing" && st != "ready_to_ship" && st != "shipped" {
+				ok = false
+			}
+		}
+		for _, gid := range group {
+			done[gid] = true
+		}
+		if !ok {
+			skipped = append(skipped, orderNo[oid])
+			continue
+		}
+		for _, gid := range group {
+			if status[gid] != "shipped" {
+				// not shipped: its reserved FIFO cost goes back to the layers
+				if err := releaseOrderCostTx(ctx, tx, gid); err != nil {
+					respondError(w, http.StatusInternalServerError, "failed to release order cost")
+					return
+				}
+			}
+			if _, err := tx.Exec(ctx, `UPDATE orders SET status='pending' WHERE id=$1`, gid); err != nil {
+				respondError(w, http.StatusInternalServerError, "failed to update order")
+				return
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO order_status_log (order_id, status_from, status_to, changed_by, reason) VALUES ($1,$2,'pending',$3,$4)`,
+				gid, status[gid], &claims.UserID, "removed from batch "+batchNo+" (expired label reprocessing, no stock change)"); err != nil {
+				respondError(w, http.StatusInternalServerError, "failed to log status")
+				return
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO shipping_batch_removals (batch_id, order_id, removed_by, last_error)
+				SELECT batch_id, order_id, $2, last_error FROM shipping_batch_orders WHERE order_id=$1`, gid, &claims.UserID); err != nil {
+				respondError(w, http.StatusInternalServerError, "failed to record removal")
+				return
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM shipping_batch_orders WHERE order_id=$1`, gid); err != nil {
+				respondError(w, http.StatusInternalServerError, "failed to remove order from batch")
+				return
+			}
+			if _, err := tx.Exec(ctx, `
+				UPDATE orders SET exported_at=NULL, platform_order_no=NULL, tracking_number=NULL, expired_platform_no=NULL, expired_shipping_no=NULL,
+				       label_expired_at=NULL, label_reissued_at=NULL, updated_at=now() WHERE id=$1`, gid); err != nil {
+				respondError(w, http.StatusInternalServerError, "failed to update order")
+				return
+			}
+			logActivity(ctx, tx, "order", gid, "removed_from_batch", &claims.UserID, batchNo+" - expired label reprocessing")
+			removed++
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		respondError(w, http.StatusInternalServerError, "db commit failed")
+		return
+	}
+	invalidateShippingCache()
+	invalidateOrderCaches()
+	respondJSON(w, http.StatusOK, map[string]any{"removed": removed, "skipped": skipped})
 }

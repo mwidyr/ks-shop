@@ -58,7 +58,7 @@ func storeCategorySQL(r *http.Request, col string) string {
 // Available = Actual + Incoming - Ordered (customers may order before incoming stock arrives).
 const sellableSQL = `(sb.available_stock + sb.incoming_stock - COALESCE((
 	SELECT SUM(oi.qty) FROM order_items oi JOIN orders o ON o.id = oi.order_id
-	WHERE oi.variant_id = pv.id AND o.status IN ` + orderedStatusesSQL + `), 0))`
+	WHERE oi.variant_id = pv.id AND o.status IN ` + orderedStatusesSQL + ` AND ` + notYetDeductedO + `), 0))`
 
 // hasSellableSQL is true for a product (alias p) with at least one active variant that can still be sold.
 // Sold-out products are hidden from every storefront listing (the shop shows no stock status at all).

@@ -4,7 +4,7 @@ import { getOrder } from '../api/orders'
 import EditOrderModal from '../components/EditOrderModal'
 import { useAuth } from '../context/AuthContext'
 import { useTranslation } from 'react-i18next'
-import { confirmAllNotCreated, confirmNotCreated, removeFromBatch, getBatch, getExportRows, recordExport } from '../api/shippingWorkbench'
+import { confirmAllNotCreated, confirmNotCreated, removeFromBatch, removeExpiredFromBatch, getBatch, getExportRows, recordExport } from '../api/shippingWorkbench'
 import { buildThreePLExcel, buildPosExcel, buildPlatformExcel, downloadBlob, exportFilename, platformFileExt } from '../utils/shipping/excel'
 import ImportBox from '../components/shipping/ImportBox'
 import BulkCompleteSection from '../components/shipping/BulkCompleteSection'
@@ -390,6 +390,12 @@ export default function ShippingBatch() {
           <div className="flex flex-wrap gap-2 mb-3">
             <Stat label={t('page_shipping_wb.expired_waiting')} value={expiredWaiting.length} tone={expiredWaiting.length ? 'bad' : 'good'} />
             <Stat label={t('page_shipping_wb.reissued_waiting')} value={reissuedWaiting.length} tone={reissuedWaiting.length ? 'bad' : 'good'} />
+            {canRelease && expiredWaiting.length + reissuedWaiting.length > 0 && (
+              <button type="button" disabled={!!busy} className="ml-auto text-xs font-semibold text-red-600 border border-red-300 rounded-lg px-3 py-1.5 hover:bg-red-50 disabled:opacity-50"
+                onClick={() => { if (window.confirm(t('page_shipping_wb.confirm_remove_expired', { count: expiredWaiting.length + reissuedWaiting.length }))) run('rm-expired', async () => { const r = await removeExpiredFromBatch(id); if (r.skipped?.length) setError(t('page_shipping_wb.remove_expired_skipped', { orders: r.skipped.join(', ') })) }) }}>
+                {t('page_shipping_wb.remove_expired_btn')}
+              </button>
+            )}
           </div>
           {expiredWaiting.length + reissuedWaiting.length === 0 ? (
             <p className="text-sm text-gray-400 py-3">{t('page_shipping_wb.no_expired')}</p>

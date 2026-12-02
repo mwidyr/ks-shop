@@ -233,7 +233,7 @@ func allocatableStock(ctx context.Context, db queryer, variantIDs []int) (map[in
 			SELECT SUM(oi.qty) FROM order_items oi
 			JOIN orders o ON o.id = oi.order_id
 			JOIN shipping_batch_orders sbo ON sbo.order_id = o.id
-			WHERE oi.variant_id = pv.id AND o.status IN `+orderedStatusesSQL+`), 0)
+			WHERE oi.variant_id = pv.id AND o.status IN `+orderedStatusesSQL+` AND `+notYetDeductedSQL("o")+`), 0)
 		FROM product_variants pv JOIN stock_buckets sb ON sb.variant_id = pv.id
 		WHERE pv.id = ANY($1)`, variantIDs)
 	if err != nil {

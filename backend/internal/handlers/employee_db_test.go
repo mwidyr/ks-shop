@@ -189,7 +189,10 @@ func TestEmployeePayrollAgainstDatabase(t *testing.T) {
 }
 
 func TestEmployeeInputResignDateRules(t *testing.T) {
-	ok := func(in employeeInput) employeeInput { in.FullName, in.Nickname, in.PositionID, in.LocationID = "A B", "A", 1, 1; return in }
+	ok := func(in employeeInput) employeeInput {
+		in.FullName, in.Nickname, in.PositionID, in.LocationID = "A B", "A", 1, 1
+		return in
+	}
 	d := "2026-12-10"
 	in := ok(employeeInput{Status: "resigned"})
 	if in.clean() == nil {

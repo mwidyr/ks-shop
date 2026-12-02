@@ -24,6 +24,8 @@ export const recordExport = (batchId, kind, orderIds) =>
   client.post(`/shipping-workbench/batches/${batchId}/exports`, { kind, order_ids: orderIds }).then((r) => r.data)
 export const removeFromBatch = (batchId, orderId) =>
   client.post(`/shipping-workbench/batches/${batchId}/orders/${orderId}/remove`).then((r) => r.data)
+export const removeExpiredFromBatch = (batchId) =>
+  client.post(`/shipping-workbench/batches/${batchId}/expired/remove-all`).then((r) => r.data)
 export const confirmNotCreated = (batchId, orderId) =>
   client.post(`/shipping-workbench/batches/${batchId}/orders/${orderId}/confirm-failed`).then((r) => r.data)
 
