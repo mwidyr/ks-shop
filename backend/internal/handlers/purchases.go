@@ -454,6 +454,30 @@ func syncProductCostTx(ctx context.Context, tx pgx.Tx, variantID int, unitCost f
 	return err
 }
 
+// addPurchaseItemTx adds one line to an existing PO: the item, the product's default cost, its first delivery
+// batch and the Incoming reservation. Shared by createPurchaseTx and the requisition -> PO sync.
+func addPurchaseItemTx(ctx context.Context, tx pgx.Tx, purchaseID, supplierID int, it createPurchaseItem, createdBy int) error {
+	var itemID int
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO purchase_items (purchase_id, variant_id, qty, unit_cost, supplier_product_code)
+		VALUES ($1,$2,$3,$4, COALESCE($5, (SELECT supplier_product_code FROM variant_suppliers WHERE variant_id=$2 AND supplier_id=$6)))
+		RETURNING id`,
+		purchaseID, it.VariantID, it.Qty, it.UnitCost, it.SupplierProductCode, supplierID).Scan(&itemID); err != nil {
+		return fmt.Errorf("failed to add purchase item: %w", err)
+	}
+	if err := syncProductCostTx(ctx, tx, it.VariantID, it.UnitCost, purchaseID, createdBy); err != nil {
+		return fmt.Errorf("failed to update the product cost: %w", err)
+	}
+	// Every item starts with one delivery batch for the full qty; "Split Delivery" adds more.
+	if _, err := tx.Exec(ctx, `INSERT INTO purchase_item_batches (purchase_item_id, batch_no, planned_qty) VALUES ($1, 1, $2)`, itemID, it.Qty); err != nil {
+		return fmt.Errorf("failed to add delivery batch: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE stock_buckets SET incoming_stock = incoming_stock + $1 WHERE variant_id=$2`, it.Qty, it.VariantID); err != nil {
+		return fmt.Errorf("failed to reserve incoming stock: %w", err)
+	}
+	return nil
+}
+
 // createPurchaseTx inserts one purchases row + its purchase_items + reserves incoming_stock per
 // item, within a caller-managed transaction. Shared by PurchaseHandler.Create (direct quick
 // create) and the Purchase Requisition Submit flow (one call per confirmed supplier group) -
@@ -482,23 +506,8 @@ func createPurchaseTx(ctx context.Context, tx pgx.Tx, supplierID int, orderDate 
 		return 0, fmt.Errorf("failed to assign PO number: %w", err)
 	}
 	for _, it := range items {
-		var itemID int
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO purchase_items (purchase_id, variant_id, qty, unit_cost, supplier_product_code)
-			VALUES ($1,$2,$3,$4, COALESCE($5, (SELECT supplier_product_code FROM variant_suppliers WHERE variant_id=$2 AND supplier_id=$6)))
-			RETURNING id`,
-			purchaseID, it.VariantID, it.Qty, it.UnitCost, it.SupplierProductCode, supplierID).Scan(&itemID); err != nil {
-			return 0, fmt.Errorf("failed to add purchase item: %w", err)
-		}
-		if err := syncProductCostTx(ctx, tx, it.VariantID, it.UnitCost, purchaseID, createdBy); err != nil {
-			return 0, fmt.Errorf("failed to update the product cost: %w", err)
-		}
-		// Every item starts with one delivery batch for the full qty; "Split Delivery" adds more.
-		if _, err := tx.Exec(ctx, `INSERT INTO purchase_item_batches (purchase_item_id, batch_no, planned_qty) VALUES ($1, 1, $2)`, itemID, it.Qty); err != nil {
-			return 0, fmt.Errorf("failed to add delivery batch: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `UPDATE stock_buckets SET incoming_stock = incoming_stock + $1 WHERE variant_id=$2`, it.Qty, it.VariantID); err != nil {
-			return 0, fmt.Errorf("failed to reserve incoming stock: %w", err)
+		if err := addPurchaseItemTx(ctx, tx, purchaseID, supplierID, it, createdBy); err != nil {
+			return 0, err
 		}
 	}
 	return purchaseID, nil

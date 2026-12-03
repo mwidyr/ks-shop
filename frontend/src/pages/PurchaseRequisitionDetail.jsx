@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   getPurchaseRequisition, addRequisitionItem, removeRequisitionItem, updateRequisitionItemQty,
-  updateRequisitionSupplierGroup, submitForConfirmation, confirmOrder,
+  updateRequisitionSupplierGroup, confirmOrder,
   updatePurchaseRequisition, deletePurchaseRequisition,
   addRequisitionNote, updateRequisitionNote, deleteRequisitionNote, changeRequisitionItemSupplier,
 } from '../api/purchaseRequisitions'
@@ -13,15 +13,9 @@ import { tableClasses, theadRowClasses, tbodyClasses, cardClasses } from '../com
 import { IconTrash, IconPlus, IconChevronDown, IconClipboard } from '../components/icons'
 import { useMasterData } from '../context/MasterDataContext'
 
-const groupStatusColors = {
-  pending_contact: 'bg-amber-100 text-amber-700',
-  confirmed: 'bg-green-100 text-green-700',
-}
-
 const requisitionStatusColors = {
   draft: 'bg-yellow-100 text-yellow-700',
-  pending_contact: 'bg-amber-100 text-amber-700',
-  ordered: 'bg-blue-100 text-blue-700',
+  order: 'bg-blue-100 text-blue-700',
   completed: 'bg-green-100 text-green-700',
 }
 
@@ -177,15 +171,27 @@ function SupplierGroupCard({ group, requisitionStatus, onChanged, onLive, onLive
   const [copied, setCopied] = useState(false)
   const [qtyError, setQtyError] = useState('')
 
-  const isPendingContact = requisitionStatus === 'pending_contact'
-  // Planned QTY stays editable after the order is confirmed (purchasing is in-house); the change
-  // flows into the supplier PO and Incoming on the backend. Only a completed requisition is locked.
-  const canEditPlanned = requisitionStatus === 'draft' || isPendingContact || requisitionStatus === 'ordered'
-  const canConfirm = isPendingContact
-  // #126: a line whose variant is linked to several suppliers can move to another one until the
-  // order is confirmed; #134: the group's adjustments are editable over the same period.
-  const canChangeSupplier = requisitionStatus === 'draft' || isPendingContact
+  // The requisition is draft-only: everything (products, Planned QTY, Unit Cost, Order Number, adjustments, supplier)
+  // stays editable until it is Completed. After Confirm Order the backend carries each change into the
+  // Procurement Order and Incoming stock.
+  const canEditPlanned = requisitionStatus !== 'completed'
+  const canConfirm = canEditPlanned
+  const canChangeSupplier = canEditPlanned
   const [supplierError, setSupplierError] = useState('')
+  const [orderNumber, setOrderNumber] = useState(group.order_number || '')
+  const [orderNumberError, setOrderNumberError] = useState('')
+  useEffect(() => { setOrderNumber(group.order_number || '') }, [group.order_number])
+
+  async function saveOrderNumber() {
+    if (orderNumber.trim() === (group.order_number || '')) return
+    setOrderNumberError('')
+    try {
+      await updateRequisitionSupplierGroup(group.id, { order_number: orderNumber })
+      onChanged()
+    } catch (err) {
+      setOrderNumberError(err.response?.data?.error || t('page_purchase_requisitions.adj_save_failed'))
+    }
+  }
 
   async function changeSupplier(item, supplierId) {
     setSupplierError('')
@@ -225,7 +231,7 @@ function SupplierGroupCard({ group, requisitionStatus, onChanged, onLive, onLive
         id: Number(id),
         unit_cost: v.unit_cost === '' ? null : Number(v.unit_cost),
       }))
-      await updateRequisitionSupplierGroup(group.id, { items: itemsPayload, ...(status ? { status } : {}) })
+      await updateRequisitionSupplierGroup(group.id, { items: itemsPayload })
       onChanged()
     } finally {
       setSaving(false)
@@ -332,26 +338,23 @@ function SupplierGroupCard({ group, requisitionStatus, onChanged, onLive, onLive
             <IconClipboard width={13} height={13} />
             {copied ? t('page_purchase_requisitions.copied') : t('page_purchase_requisitions.copy_button')}
           </button>
-          {canConfirm ? (
-            <select
-              value={group.status}
-              onChange={(e) => saveConfirmation(e.target.value)}
-              disabled={saving}
-              className={`text-[11px] font-semibold px-2 py-1 rounded-full border-0 ${groupStatusColors[group.status]}`}
-            >
-              <option value="pending_contact">{t('page_purchase_requisitions.group_status_pending_contact')}</option>
-              <option value="confirmed">{t('page_purchase_requisitions.group_status_confirmed')}</option>
-            </select>
-          ) : (
-            <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${groupStatusColors[group.status]}`}>
-              {t(`page_purchase_requisitions.group_status_${group.status}`)}
-            </span>
-          )}
         </div>
       </div>
 
       {expanded && (
       <>
+      <div className="px-4 py-3 border-b border-[var(--table-divider)] flex items-center gap-2 flex-wrap">
+        <label className="text-[11px] text-gray-500" htmlFor={`order-no-${group.id}`}>{t('page_purchase_requisitions.order_number')}</label>
+        {canEditPlanned ? (
+          <input id={`order-no-${group.id}`} value={orderNumber} maxLength={30} inputMode="numeric"
+            onChange={(e) => setOrderNumber(e.target.value)} onBlur={saveOrderNumber}
+            placeholder={t('page_purchase_requisitions.order_number_ph')}
+            className="border border-gray-300 rounded-lg px-2 py-1 text-sm font-mono w-64 max-w-full" />
+        ) : (
+          <span className="text-sm font-mono text-[var(--text-secondary)]">{group.order_number || '–'}</span>
+        )}
+        {orderNumberError && <span className="text-xs text-red-600">{orderNumberError}</span>}
+      </div>
       <div className="overflow-x-auto">
         <table className={tableClasses}>
           <thead>
@@ -468,20 +471,8 @@ export default function PurchaseRequisitionDetail() {
 
   useEffect(reload, [id])
 
-  async function handleSubmitForConfirmation() {
-    setError('')
-    setBusy(true)
-    try {
-      await submitForConfirmation(id)
-      reload()
-    } catch (err) {
-      setError(err.response?.data?.error || t('page_purchase_requisitions.submit_for_confirmation_failed'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function handleConfirmOrder() {
+    if (!window.confirm(t('page_purchase_requisitions.confirm_order_confirm'))) return
     setError('')
     setBusy(true)
     try {
@@ -538,10 +529,9 @@ export default function PurchaseRequisitionDetail() {
   if (!detail) return <div className="px-4 sm:px-6 py-16 text-center text-gray-500">{t('common.loading')}</div>
 
   const isDraft = detail.status === 'draft'
-  const isPendingContact = detail.status === 'pending_contact'
-  const isOrdered = detail.status === 'ordered'
-  const canDelete = isDraft || isPendingContact
-  const allConfirmed = detail.suppliers.length > 0 && detail.suppliers.every((g) => g.status === 'confirmed')
+  const isOrdered = detail.status === 'order'
+  const canDelete = isDraft
+  const isEditable = detail.status !== 'completed'
 
   const totalProducts = new Set(detail.suppliers.flatMap((g) => g.items.map((it) => it.product_sku))).size
   const liveQty = (g, it) => {
@@ -659,7 +649,7 @@ export default function PurchaseRequisitionDetail() {
         </div>
       )}
 
-      {isDraft && (
+      {isEditable && (
         <button
           onClick={() => setPickerOpen(true)}
           className="w-full border-2 border-dashed border-brand-300 text-brand-600 font-semibold text-sm py-3 rounded-xl hover:bg-brand-50 flex items-center justify-center gap-1.5"
@@ -669,7 +659,7 @@ export default function PurchaseRequisitionDetail() {
       )}
       {pickerOpen && <ProductPickerModal onClose={() => setPickerOpen(false)} onAdd={handleAddProducts} nameLang="zh" includeInactive />}
 
-      {(isPendingContact || isOrdered || detail.status === 'completed') && (
+      {(isOrdered || detail.status === 'completed') && (
         <p className="text-xs text-gray-400">{t('page_purchase_requisitions.completes_hint')}</p>
       )}
 
@@ -684,19 +674,9 @@ export default function PurchaseRequisitionDetail() {
       {isDraft && (
         <div className={`${cardClasses} p-5`}>
           {error && <p className="text-xs text-red-600 mb-2">{error}</p>}
-          <button onClick={handleSubmitForConfirmation} disabled={detail.suppliers.length === 0 || busy} className="bg-brand-600 hover:bg-brand-700 disabled:opacity-40 text-white text-sm font-semibold px-6 py-2.5 rounded-lg">
-            {busy ? t('page_purchase_requisitions.submitting_for_confirmation') : t('page_purchase_requisitions.submit_for_confirmation_button')}
-          </button>
-        </div>
-      )}
-
-      {isPendingContact && (
-        <div className={`${cardClasses} p-5`}>
-          {error && <p className="text-xs text-red-600 mb-2">{error}</p>}
-          <button onClick={handleConfirmOrder} disabled={!allConfirmed || busy} className="bg-brand-600 hover:bg-brand-700 disabled:opacity-40 text-white text-sm font-semibold px-6 py-2.5 rounded-lg">
+          <button onClick={handleConfirmOrder} disabled={detail.suppliers.length === 0 || busy} className="bg-brand-600 hover:bg-brand-700 disabled:opacity-40 text-white text-sm font-semibold px-6 py-2.5 rounded-lg">
             {busy ? t('page_purchase_requisitions.confirming_order') : t('page_purchase_requisitions.confirm_order_button')}
           </button>
-          {!allConfirmed && <p className="text-xs text-gray-400 mt-2">{t('page_purchase_requisitions.confirm_order_hint')}</p>}
         </div>
       )}
     </div>

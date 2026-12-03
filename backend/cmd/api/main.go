@@ -569,7 +569,6 @@ func main() {
 			r.With(edit("purchase_requisitions")).Patch("/purchase-requisitions/items/{itemId}/planned-qty", purchaseRequisitionH.UpdateItemQty)
 			r.With(edit("purchase_requisitions")).Patch("/purchase-requisitions/items/{itemId}/supplier", purchaseRequisitionH.ChangeItemSupplier)
 			r.With(edit("purchase_requisitions")).Patch("/purchase-requisitions/supplier-groups/{supplierGroupId}", purchaseRequisitionH.UpdateSupplierGroup)
-			r.With(edit("purchase_requisitions")).Post("/purchase-requisitions/{id}/submit-for-confirmation", purchaseRequisitionH.SubmitForConfirmation)
 			r.With(edit("purchase_requisitions")).Post("/purchase-requisitions/{id}/confirm-order", purchaseRequisitionH.ConfirmOrder)
 			r.With(edit("purchase_requisitions")).Post("/purchase-requisitions/supplier-groups/{supplierGroupId}/notes", purchaseRequisitionH.AddGroupNote)
 			r.With(edit("purchase_requisitions")).Patch("/purchase-requisitions/notes/{noteId}", purchaseRequisitionH.UpdateGroupNote)

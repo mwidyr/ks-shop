@@ -19,19 +19,14 @@ import (
 // Purchase Order per confirmed group via the existing purchases.go machinery (createPurchaseTx)
 // - this handler never touches stock or purchase_items itself outside of that shared call.
 //
-// A requisition's status is a 4-state lifecycle: draft -> pending_contact -> ordered -> completed
-// (the purchase_requisitions.status column stays a plain VARCHAR, matching orders.status/
-// purchases.status's existing convention - no CHECK constraint).
-//   - SubmitForConfirmation moves draft -> pending_contact (no side effects, just opens the
-//     requisition up for per-supplier confirmation).
-//   - ConfirmOrder moves pending_contact -> ordered, and is the moment real Purchase Orders are
-//     created (one per confirmed Supplier group) - blocked until every group is confirmed.
-//   - Detail auto-completes ordered -> completed once every linked Purchase Order is fully
-//     received (see the UPDATE at the top of Detail).
-//
-// REQ Detail remains the operational workspace throughout - PO status changes and receiving are
-// driven from the same page via the existing purchases.go endpoints, not a separate "go manage
-// it in Purchases" step.
+// A requisition is a draft-only planning document (Procurement & Receiving Workflow Redesign): its status is
+// draft -> order -> completed, and purchasing staff may edit items, Planned QTY, Unit Cost (CNY), the per-supplier
+// Order Number and the RMB adjustments at any time until it is Completed.
+//   - ConfirmOrder moves the whole requisition draft -> order in one step and creates one Procurement Order per
+//     supplier group (createPurchaseTx), numbered with the group's supplier Order Number (1688 order number).
+//   - Every later edit of an Ordered requisition is carried into its Procurement Orders and Incoming stock
+//     (syncRequisitionGroupTx), so the two never drift apart.
+//   - order -> completed happens when every Procurement Order is completed (see Detail).
 type PurchaseRequisitionHandler struct {
 	DB *pgxpool.Pool
 }
@@ -147,6 +142,9 @@ type requisitionSupplierView struct {
 	DiscountAmount float64  `json:"discount_amount"`
 	ShippingAmount float64  `json:"shipping_amount"`
 	ExtraAmount    float64  `json:"extra_amount"`
+	// OrderNumber is the supplier's own order number (mainly the 1688 order number): it becomes the Procurement
+	// Order Number and stays editable.
+	OrderNumber string `json:"order_number"`
 }
 
 type requisitionDetailView struct {
@@ -175,7 +173,7 @@ func (h *PurchaseRequisitionHandler) Detail(w http.ResponseWriter, r *http.Reque
 	// linked purchase_id (an empty group with zero items) are skipped rather than blocking.
 	h.DB.Exec(ctx, `
 		UPDATE purchase_requisitions SET status='completed', completed_at=now()
-		WHERE id=$1 AND status='ordered' AND NOT EXISTS (
+		WHERE id=$1 AND status='order' AND NOT EXISTS (
 			SELECT 1 FROM purchase_requisition_suppliers prs
 			JOIN purchases p ON p.id = prs.purchase_id
 			WHERE prs.requisition_id=$1 AND p.status <> 'received'
@@ -195,7 +193,7 @@ func (h *PurchaseRequisitionHandler) Detail(w http.ResponseWriter, r *http.Reque
 
 	supRows, err := h.DB.Query(ctx, `
 		SELECT prs.id, prs.supplier_id, s.name, prs.status, COALESCE(prs.notes,''), prs.purchase_id, p.po_number,
-		       prs.exchange_rate, prs.discount_amount, prs.shipping_amount, prs.extra_amount
+		       prs.exchange_rate, prs.discount_amount, prs.shipping_amount, prs.extra_amount, COALESCE(prs.order_number,'')
 		FROM purchase_requisition_suppliers prs
 		JOIN suppliers s ON s.id = prs.supplier_id
 		LEFT JOIN purchases p ON p.id = prs.purchase_id
@@ -208,7 +206,7 @@ func (h *PurchaseRequisitionHandler) Detail(w http.ResponseWriter, r *http.Reque
 	for supRows.Next() {
 		var sv requisitionSupplierView
 		if err := supRows.Scan(&sv.ID, &sv.SupplierID, &sv.SupplierName, &sv.Status, &sv.Notes, &sv.PurchaseID, &sv.PONumber,
-			&sv.ExchangeRate, &sv.DiscountAmount, &sv.ShippingAmount, &sv.ExtraAmount); err != nil {
+			&sv.ExchangeRate, &sv.DiscountAmount, &sv.ShippingAmount, &sv.ExtraAmount, &sv.OrderNumber); err != nil {
 			continue
 		}
 		sv.Items = []requisitionItemView{}
@@ -403,8 +401,8 @@ func (h *PurchaseRequisitionHandler) AddItem(w http.ResponseWriter, r *http.Requ
 		respondError(w, http.StatusNotFound, "requisition not found")
 		return
 	}
-	if status != "draft" && status != "pending_contact" {
-		respondError(w, http.StatusBadRequest, "requisition is no longer open for product changes")
+	if !requisitionEditable(status) {
+		respondError(w, http.StatusBadRequest, "requisition is completed - products can no longer be changed")
 		return
 	}
 
@@ -425,8 +423,15 @@ func (h *PurchaseRequisitionHandler) AddItem(w http.ResponseWriter, r *http.Requ
 	var costPrice float64
 	h.DB.QueryRow(ctx, requisitionDefaultCostSQL, req.VariantID).Scan(&costPrice)
 
+	claims := appmw.GetClaims(r)
+	tx, err := h.DB.Begin(ctx)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	defer tx.Rollback(ctx)
 	var groupID int
-	if err := h.DB.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO purchase_requisition_suppliers (requisition_id, supplier_id) VALUES ($1,$2)
 		ON CONFLICT (requisition_id, supplier_id) DO UPDATE SET supplier_id = EXCLUDED.supplier_id
 		RETURNING id`, requisitionID, supplierID).Scan(&groupID); err != nil {
@@ -438,7 +443,7 @@ func (h *PurchaseRequisitionHandler) AddItem(w http.ResponseWriter, r *http.Requ
 	// instead of staying blank until the group is confirmed - still freely editable afterward.
 	// Only set on first insert; a conflict (re-adding/adjusting qty on the same variant) leaves
 	// any already-edited unit_cost untouched.
-	if _, err := h.DB.Exec(ctx, `
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO purchase_requisition_items (requisition_supplier_id, variant_id, planned_qty, unit_cost)
 		VALUES ($1,$2,$3,$4)
 		ON CONFLICT (requisition_supplier_id, variant_id) DO UPDATE SET planned_qty = EXCLUDED.planned_qty`,
@@ -446,7 +451,15 @@ func (h *PurchaseRequisitionHandler) AddItem(w http.ResponseWriter, r *http.Requ
 		respondError(w, http.StatusInternalServerError, "failed to add item")
 		return
 	}
-	h.DB.Exec(ctx, `UPDATE purchase_requisitions SET updated_at=now() WHERE id=$1`, requisitionID)
+	tx.Exec(ctx, `UPDATE purchase_requisitions SET updated_at=now() WHERE id=$1`, requisitionID)
+	if msg, err := syncRequisitionGroupTx(ctx, tx, groupID, claims.UserID); err != nil || msg != "" {
+		syncFailed(w, msg, err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		respondError(w, http.StatusInternalServerError, "db commit failed")
+		return
+	}
 
 	rules := resolvePurchaseRules(ctx, h.DB, productID)
 	var unitPrice float64
@@ -483,8 +496,8 @@ func (h *PurchaseRequisitionHandler) ChangeItemSupplier(w http.ResponseWriter, r
 		respondError(w, http.StatusNotFound, "item not found")
 		return
 	}
-	if status != "draft" && status != "pending_contact" {
-		respondError(w, http.StatusBadRequest, "the supplier can only be changed before the order is confirmed")
+	if !requisitionEditable(status) {
+		respondError(w, http.StatusBadRequest, "requisition is completed - the supplier can no longer be changed")
 		return
 	}
 	if req.SupplierID == oldSupplierID {
@@ -508,7 +521,7 @@ func (h *PurchaseRequisitionHandler) ChangeItemSupplier(w http.ResponseWriter, r
 	var groupID int
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO purchase_requisition_suppliers (requisition_id, supplier_id) VALUES ($1,$2)
-		ON CONFLICT (requisition_id, supplier_id) DO UPDATE SET status = 'pending_contact'
+		ON CONFLICT (requisition_id, supplier_id) DO UPDATE SET supplier_id = EXCLUDED.supplier_id
 		RETURNING id`, requisitionID, supplierID).Scan(&groupID); err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to group by supplier")
 		return
@@ -529,6 +542,13 @@ func (h *PurchaseRequisitionHandler) ChangeItemSupplier(w http.ResponseWriter, r
 		respondError(w, http.StatusInternalServerError, "failed to move item")
 		return
 	}
+	claims := appmw.GetClaims(r)
+	for _, gid := range []int{oldGroupID, groupID} {
+		if msg, err := syncRequisitionGroupTx(ctx, tx, gid, claims.UserID); err != nil || msg != "" {
+			syncFailed(w, msg, err)
+			return
+		}
+	}
 	tx.Exec(ctx, `
 		DELETE FROM purchase_requisition_suppliers prs WHERE prs.id=$1
 		AND NOT EXISTS (SELECT 1 FROM purchase_requisition_items WHERE requisition_supplier_id=$1)`, oldGroupID)
@@ -540,22 +560,63 @@ func (h *PurchaseRequisitionHandler) ChangeItemSupplier(w http.ResponseWriter, r
 	respondJSON(w, http.StatusOK, map[string]int{"supplier_id": supplierID, "group_id": groupID})
 }
 
+// syncFailed answers a failed requisition -> Procurement Order sync: a message is a refusal the user can act on
+// (409), an error is a server fault.
+func syncFailed(w http.ResponseWriter, msg string, err error) {
+	if msg != "" {
+		respondError(w, http.StatusConflict, msg)
+		return
+	}
+	respondError(w, http.StatusInternalServerError, "failed to update the Procurement Order")
+}
+
+// RemoveItem deletes one line. A supplier group left without lines disappears with it (its Procurement Order, when
+// the requisition is Ordered, is emptied and cancelled by the sync), and a requisition with no products at all
+// stays fully usable: products can be added again.
 func (h *PurchaseRequisitionHandler) RemoveItem(w http.ResponseWriter, r *http.Request) {
 	itemID, err := strconv.Atoi(chi.URLParam(r, "itemId"))
 	if err != nil {
 		respondError(w, http.StatusBadRequest, "invalid item id")
 		return
 	}
-	if _, err := h.DB.Exec(r.Context(), `DELETE FROM purchase_requisition_items WHERE id=$1`, itemID); err != nil {
+	claims := appmw.GetClaims(r)
+	ctx := r.Context()
+	tx, err := h.DB.Begin(ctx)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	defer tx.Rollback(ctx)
+	var requisitionID, groupID int
+	var status string
+	if err := tx.QueryRow(ctx, `
+		SELECT pr.id, pr.status, prs.id FROM purchase_requisition_items pri
+		JOIN purchase_requisition_suppliers prs ON prs.id = pri.requisition_supplier_id
+		JOIN purchase_requisitions pr ON pr.id = prs.requisition_id
+		WHERE pri.id=$1`, itemID).Scan(&requisitionID, &status, &groupID); err != nil {
+		respondError(w, http.StatusNotFound, "item not found")
+		return
+	}
+	if !requisitionEditable(status) {
+		respondError(w, http.StatusBadRequest, "requisition is completed - products can no longer be removed")
+		return
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM purchase_requisition_items WHERE id=$1`, itemID); err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to remove item")
 		return
 	}
-	h.DB.Exec(r.Context(), `
-		UPDATE purchase_requisitions SET updated_at=now() WHERE id=(
-			SELECT prs.requisition_id FROM purchase_requisition_suppliers prs
-			JOIN purchase_requisition_items pri ON pri.requisition_supplier_id = prs.id
-			WHERE pri.id=$1
-		)`, itemID)
+	if msg, err := syncRequisitionGroupTx(ctx, tx, groupID, claims.UserID); err != nil || msg != "" {
+		syncFailed(w, msg, err)
+		return
+	}
+	tx.Exec(ctx, `
+		DELETE FROM purchase_requisition_suppliers WHERE id=$1
+		AND NOT EXISTS (SELECT 1 FROM purchase_requisition_items WHERE requisition_supplier_id=$1)`, groupID)
+	tx.Exec(ctx, `UPDATE purchase_requisitions SET updated_at=now() WHERE id=$1`, requisitionID)
+	if err := tx.Commit(ctx); err != nil {
+		respondError(w, http.StatusInternalServerError, "db commit failed")
+		return
+	}
 	respondJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -565,22 +626,20 @@ type confirmItemUpdate struct {
 }
 
 type updateSupplierGroupRequest struct {
-	Status *string             `json:"status"`
-	Notes  *string             `json:"notes"`
-	Items  []confirmItemUpdate `json:"items"`
-	// RMB adjustments + exchange rate (#134), carried into the PO on ConfirmOrder.
+	Notes *string             `json:"notes"`
+	Items []confirmItemUpdate `json:"items"`
+	// OrderNumber is the supplier's own order number (1688); it becomes the Procurement Order Number.
+	OrderNumber *string `json:"order_number"`
+	// RMB adjustments + exchange rate (#134), carried into the PO.
 	ExchangeRate   *float64 `json:"exchange_rate"`
 	DiscountAmount *float64 `json:"discount_amount"`
 	ShippingAmount *float64 `json:"shipping_amount"`
 	ExtraAmount    *float64 `json:"extra_amount"`
 }
 
-// UpdateSupplierGroup is the Supplier Confirmation step: per-item Unit Cost, plus the group's
-// status. (There is a single quantity per line - Planned QTY - edited via UpdateItemQty.) Setting
-// status='confirmed' without an explicit unit_cost for an item defaults it to the product's
-// current cost_price. The frontend only
-// exposes this while the requisition is Pending Contact (per the Adjustments PDF), but the
-// backend doesn't need its own extra gate beyond the existing status enum check.
+// UpdateSupplierGroup edits a supplier section at any time until the requisition is Completed: per-item Unit Cost
+// (CNY), the supplier Order Number, the RMB adjustments / rate and the notes. The purchase amount always follows the
+// current unit costs and Planned QTYs, and an Ordered requisition passes every change on to its Procurement Order.
 func (h *PurchaseRequisitionHandler) UpdateSupplierGroup(w http.ResponseWriter, r *http.Request) {
 	groupID, err := strconv.Atoi(chi.URLParam(r, "supplierGroupId"))
 	if err != nil {
@@ -590,10 +649,6 @@ func (h *PurchaseRequisitionHandler) UpdateSupplierGroup(w http.ResponseWriter, 
 	var req updateSupplierGroupRequest
 	if err := decodeJSON(r, &req); err != nil {
 		respondError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	if req.Status != nil && !validRequisitionSupplierStatuses[*req.Status] {
-		respondError(w, http.StatusBadRequest, "status must be pending_contact or confirmed")
 		return
 	}
 	for _, v := range []*float64{req.DiscountAmount, req.ShippingAmount, req.ExtraAmount} {
@@ -606,82 +661,80 @@ func (h *PurchaseRequisitionHandler) UpdateSupplierGroup(w http.ResponseWriter, 
 		respondError(w, http.StatusBadRequest, "exchange rate must be greater than 0")
 		return
 	}
-	ctx := r.Context()
-
-	if req.ExchangeRate != nil || req.DiscountAmount != nil || req.ShippingAmount != nil || req.ExtraAmount != nil {
-		h.DB.Exec(ctx, `
-			UPDATE purchase_requisition_suppliers SET
-			    exchange_rate = COALESCE($1, exchange_rate), discount_amount = COALESCE($2, discount_amount),
-			    shipping_amount = COALESCE($3, shipping_amount), extra_amount = COALESCE($4, extra_amount)
-			WHERE id=$5`, req.ExchangeRate, req.DiscountAmount, req.ShippingAmount, req.ExtraAmount, groupID)
-	}
-
 	for _, it := range req.Items {
-		if it.UnitCost != nil {
-			h.DB.Exec(ctx, `UPDATE purchase_requisition_items SET unit_cost=$1 WHERE id=$2 AND requisition_supplier_id=$3`, *it.UnitCost, it.ID, groupID)
+		if it.UnitCost != nil && *it.UnitCost < 0 {
+			respondError(w, http.StatusBadRequest, "unit cost must not be negative")
+			return
 		}
 	}
+	if req.OrderNumber != nil && len(strings.TrimSpace(*req.OrderNumber)) > 30 {
+		respondError(w, http.StatusBadRequest, "order number is too long (max 30 characters)")
+		return
+	}
+	claims := appmw.GetClaims(r)
+	ctx := r.Context()
+	tx, err := h.DB.Begin(ctx)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	defer tx.Rollback(ctx)
 
-	if req.Notes != nil {
-		h.DB.Exec(ctx, `UPDATE purchase_requisition_suppliers SET notes=$1 WHERE id=$2`, *req.Notes, groupID)
+	var status string
+	if err := tx.QueryRow(ctx, `
+		SELECT pr.status FROM purchase_requisition_suppliers prs JOIN purchase_requisitions pr ON pr.id = prs.requisition_id
+		WHERE prs.id=$1`, groupID).Scan(&status); err != nil {
+		respondError(w, http.StatusNotFound, "supplier group not found")
+		return
 	}
-
-	if req.Status != nil && *req.Status == "confirmed" {
-		// Default any still-unset Confirmed QTY/Unit Cost before locking the group in.
-		h.DB.Exec(ctx, `
-			UPDATE purchase_requisition_items pri SET unit_cost = COALESCE(NULLIF(p.cost_rmb, 0), 0)
-			FROM product_variants pv JOIN products p ON p.id = pv.product_id
-			WHERE pri.variant_id = pv.id AND pri.requisition_supplier_id=$1 AND pri.unit_cost IS NULL`, groupID)
+	if !requisitionEditable(status) {
+		respondError(w, http.StatusBadRequest, "requisition is completed - it can no longer be changed")
+		return
 	}
-	if req.Status != nil {
-		h.DB.Exec(ctx, `UPDATE purchase_requisition_suppliers SET status=$1 WHERE id=$2`, *req.Status, groupID)
+	if _, err := tx.Exec(ctx, `
+		UPDATE purchase_requisition_suppliers SET
+		    exchange_rate = COALESCE($1, exchange_rate), discount_amount = COALESCE($2, discount_amount),
+		    shipping_amount = COALESCE($3, shipping_amount), extra_amount = COALESCE($4, extra_amount),
+		    notes = COALESCE($6, notes), order_number = COALESCE($7, order_number)
+		WHERE id=$5`, req.ExchangeRate, req.DiscountAmount, req.ShippingAmount, req.ExtraAmount, groupID, req.Notes,
+		trimPtr(req.OrderNumber)); err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to update the supplier section")
+		return
 	}
-	h.DB.Exec(ctx, `
+	for _, it := range req.Items {
+		if it.UnitCost != nil {
+			if _, err := tx.Exec(ctx, `UPDATE purchase_requisition_items SET unit_cost=$1 WHERE id=$2 AND requisition_supplier_id=$3`, *it.UnitCost, it.ID, groupID); err != nil {
+				respondError(w, http.StatusInternalServerError, "failed to update unit cost")
+				return
+			}
+		}
+	}
+	tx.Exec(ctx, `
 		UPDATE purchase_requisitions SET updated_at=now()
 		WHERE id=(SELECT requisition_id FROM purchase_requisition_suppliers WHERE id=$1)`, groupID)
-
+	if msg, err := syncRequisitionGroupTx(ctx, tx, groupID, claims.UserID); err != nil || msg != "" {
+		syncFailed(w, msg, err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		respondError(w, http.StatusInternalServerError, "db commit failed")
+		return
+	}
 	respondJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// SubmitForConfirmation moves Draft -> Pending Contact: no side effects besides the status flip -
-// it just opens the requisition up for per-Supplier confirmation. Requires at least one item.
-func (h *PurchaseRequisitionHandler) SubmitForConfirmation(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(chi.URLParam(r, "id"))
-	if err != nil {
-		respondError(w, http.StatusBadRequest, "invalid requisition id")
-		return
+func trimPtr(p *string) *string {
+	if p == nil {
+		return nil
 	}
-	ctx := r.Context()
-
-	var status string
-	if err := h.DB.QueryRow(ctx, `SELECT status FROM purchase_requisitions WHERE id=$1`, id).Scan(&status); err != nil {
-		respondError(w, http.StatusNotFound, "requisition not found")
-		return
-	}
-	if status != "draft" {
-		respondError(w, http.StatusBadRequest, "requisition is no longer a draft")
-		return
-	}
-	var groupCount int
-	h.DB.QueryRow(ctx, `SELECT COUNT(*) FROM purchase_requisition_suppliers WHERE requisition_id=$1`, id).Scan(&groupCount)
-	if groupCount == 0 {
-		respondError(w, http.StatusBadRequest, "requisition has no items")
-		return
-	}
-
-	if _, err := h.DB.Exec(ctx, `UPDATE purchase_requisitions SET status='pending_contact', updated_at=now() WHERE id=$1`, id); err != nil {
-		respondError(w, http.StatusInternalServerError, "failed to submit requisition")
-		return
-	}
-	respondJSON(w, http.StatusOK, map[string]string{"status": "pending_contact"})
+	v := strings.TrimSpace(*p)
+	return &v
 }
 
-// ConfirmOrder creates one real Purchase Order per confirmed Supplier group (via the same
-// createPurchaseTx used by the quick-create Purchase Order flow) and marks the requisition
-// Ordered (not Completed - see Detail's auto-completion check: the requisition only becomes
-// Completed once every linked Purchase Order is fully received, and REQ Detail stays the
-// workspace for managing those POs after confirming). Blocked until every Supplier group is
-// confirmed.
+// ConfirmOrder confirms the whole requisition at once: Draft -> Order. It creates one Procurement Order per supplier
+// group (the same createPurchaseTx the quick-create Purchase Order uses), numbered with the group's supplier Order
+// Number when it has one. Every detail stays editable afterwards (see syncRequisitionGroupTx); the requisition only
+// becomes Completed when all of its Procurement Orders are.
 func (h *PurchaseRequisitionHandler) ConfirmOrder(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.Atoi(chi.URLParam(r, "id"))
 	if err != nil {
@@ -704,8 +757,8 @@ func (h *PurchaseRequisitionHandler) ConfirmOrder(w http.ResponseWriter, r *http
 		respondError(w, http.StatusNotFound, "requisition not found")
 		return
 	}
-	if status != "pending_contact" {
-		respondError(w, http.StatusBadRequest, "requisition must be Pending Contact to confirm the order")
+	if status != "draft" {
+		respondError(w, http.StatusBadRequest, "only a Draft requisition can be confirmed")
 		return
 	}
 	// Item 053: whatever the staff wrote in the requisition's own Note field (editable from
@@ -716,14 +769,14 @@ func (h *PurchaseRequisitionHandler) ConfirmOrder(w http.ResponseWriter, r *http
 	}
 
 	type group struct {
-		ID         int
-		SupplierID int
-		Status     string
-		Adj        purchaseAdjustments
+		ID          int
+		SupplierID  int
+		OrderNumber string
+		Adj         purchaseAdjustments
 	}
 	groupRows, err := tx.Query(ctx, `
-		SELECT id, supplier_id, status, exchange_rate, discount_amount, shipping_amount, extra_amount
-		FROM purchase_requisition_suppliers WHERE requisition_id=$1`, id)
+		SELECT id, supplier_id, COALESCE(order_number,''), exchange_rate, discount_amount, shipping_amount, extra_amount
+		FROM purchase_requisition_suppliers WHERE requisition_id=$1 ORDER BY id`, id)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to load supplier groups")
 		return
@@ -731,7 +784,7 @@ func (h *PurchaseRequisitionHandler) ConfirmOrder(w http.ResponseWriter, r *http
 	var groups []group
 	for groupRows.Next() {
 		var g group
-		if groupRows.Scan(&g.ID, &g.SupplierID, &g.Status, &g.Adj.ExchangeRate, &g.Adj.DiscountAmount, &g.Adj.ShippingAmount, &g.Adj.ExtraAmount) == nil {
+		if groupRows.Scan(&g.ID, &g.SupplierID, &g.OrderNumber, &g.Adj.ExchangeRate, &g.Adj.DiscountAmount, &g.Adj.ShippingAmount, &g.Adj.ExtraAmount) == nil {
 			groups = append(groups, g)
 		}
 	}
@@ -741,10 +794,14 @@ func (h *PurchaseRequisitionHandler) ConfirmOrder(w http.ResponseWriter, r *http
 		respondError(w, http.StatusBadRequest, "requisition has no items")
 		return
 	}
+	seenNumbers := map[string]bool{}
 	for _, g := range groups {
-		if g.Status != "confirmed" {
-			respondError(w, http.StatusBadRequest, "every supplier group must be confirmed before confirming the order")
-			return
+		if n := strings.TrimSpace(g.OrderNumber); n != "" {
+			if seenNumbers[n] {
+				respondError(w, http.StatusBadRequest, "two supplier sections have the same Order Number: "+n)
+				return
+			}
+			seenNumbers[n] = true
 		}
 	}
 
@@ -782,9 +839,13 @@ func (h *PurchaseRequisitionHandler) ConfirmOrder(w http.ResponseWriter, r *http
 			respondError(w, http.StatusInternalServerError, "failed to link purchase order")
 			return
 		}
+		if msg := setPurchaseNumberTx(ctx, tx, purchaseID, g.OrderNumber); msg != "" {
+			respondError(w, http.StatusConflict, msg)
+			return
+		}
 	}
 
-	if _, err := tx.Exec(ctx, `UPDATE purchase_requisitions SET status='ordered', updated_at=now() WHERE id=$1`, id); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE purchase_requisitions SET status='order', updated_at=now() WHERE id=$1`, id); err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to confirm order")
 		return
 	}
@@ -792,11 +853,11 @@ func (h *PurchaseRequisitionHandler) ConfirmOrder(w http.ResponseWriter, r *http
 		respondError(w, http.StatusInternalServerError, "db commit failed")
 		return
 	}
-	respondJSON(w, http.StatusOK, map[string]string{"status": "ordered"})
+	respondJSON(w, http.StatusOK, map[string]string{"status": "order"})
 }
 
-// Delete removes a requisition that hasn't produced any real Purchase Orders yet (Draft or
-// Pending Contact - POs are only created at ConfirmOrder). Cascades its supplier groups/items. A
+// Delete removes a requisition that hasn't produced any real Purchase Orders yet (a Draft - POs are only created at
+// ConfirmOrder). Cascades its supplier groups/items. A
 // requisition past that point has real linked Purchase Orders managed from Purchases as usual -
 // this never deletes those.
 func (h *PurchaseRequisitionHandler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -810,8 +871,8 @@ func (h *PurchaseRequisitionHandler) Delete(w http.ResponseWriter, r *http.Reque
 		respondError(w, http.StatusNotFound, "requisition not found")
 		return
 	}
-	if status != "draft" && status != "pending_contact" {
-		respondError(w, http.StatusBadRequest, "only a Draft or Pending Contact requisition can be deleted")
+	if status != "draft" {
+		respondError(w, http.StatusBadRequest, "only a Draft requisition can be deleted")
 		return
 	}
 	if _, err := h.DB.Exec(r.Context(), `DELETE FROM purchase_requisitions WHERE id=$1`, id); err != nil {
@@ -879,11 +940,9 @@ type itemQtyRequest struct {
 	PlannedQty int `json:"planned_qty"`
 }
 
-// UpdateItemQty edits a line's Planned QTY - the one and only quantity field. Editable in Draft,
-// Pending Contact AND after the order is confirmed (purchasing is handled in-house, so
-// adjustments must stay possible). Once the supplier PO exists the change is carried into it: the
-// PO line quantity moves with it, the delta goes to Incoming (never below what is already
-// received), and the PO status is recomputed - so Inventory > Incoming always matches.
+// UpdateItemQty edits a line's Planned QTY - the one and only quantity field - at any time until the requisition is
+// Completed. An Ordered requisition carries the change into its Procurement Order and Incoming stock (never below what
+// is already received), so Inventory > Incoming always matches.
 func (h *PurchaseRequisitionHandler) UpdateItemQty(w http.ResponseWriter, r *http.Request) {
 	itemID, err := strconv.Atoi(chi.URLParam(r, "itemId"))
 	var req itemQtyRequest
@@ -900,49 +959,30 @@ func (h *PurchaseRequisitionHandler) UpdateItemQty(w http.ResponseWriter, r *htt
 	}
 	defer tx.Rollback(ctx)
 
-	var requisitionID, variantID int
-	var oldQty int
+	var requisitionID, groupID int
 	var reqStatus string
-	var purchaseID *int
 	if err := tx.QueryRow(ctx, `
-		SELECT pr.id, pr.status, pri.variant_id, pri.planned_qty, prs.purchase_id
+		SELECT pr.id, pr.status, prs.id
 		FROM purchase_requisition_items pri
 		JOIN purchase_requisition_suppliers prs ON prs.id = pri.requisition_supplier_id
 		JOIN purchase_requisitions pr ON pr.id = prs.requisition_id
-		WHERE pri.id=$1 FOR UPDATE OF pri`, itemID).Scan(&requisitionID, &reqStatus, &variantID, &oldQty, &purchaseID); err != nil {
+		WHERE pri.id=$1 FOR UPDATE OF pri`, itemID).Scan(&requisitionID, &reqStatus, &groupID); err != nil {
 		respondError(w, http.StatusNotFound, "item not found")
 		return
 	}
-	if reqStatus != "draft" && reqStatus != "pending_contact" && reqStatus != "ordered" {
+	if !requisitionEditable(reqStatus) {
 		respondError(w, http.StatusBadRequest, "this requisition is completed - its quantities can no longer be changed")
 		return
 	}
-
-	if reqStatus == "ordered" && purchaseID != nil && req.PlannedQty != oldQty {
-		var poStatus string
-		if err := tx.QueryRow(ctx, `SELECT status FROM purchases WHERE id=$1 FOR UPDATE`, *purchaseID).Scan(&poStatus); err != nil {
-			respondError(w, http.StatusNotFound, "linked purchase order not found")
-			return
-		}
-		if !isOpenPurchaseStatus(poStatus) {
-			respondError(w, http.StatusBadRequest, "the linked purchase order is already "+poStatus+" - its quantity can no longer be changed")
-			return
-		}
-		if msg := setPurchaseItemQtyTx(ctx, tx, *purchaseID, variantID, req.PlannedQty, claims.UserID, "changed from Purchase Requisition"); msg != "" {
-			respondError(w, http.StatusBadRequest, msg)
-			return
-		}
-		if _, err := recomputePurchaseStatus(ctx, tx, *purchaseID); err != nil {
-			respondError(w, http.StatusInternalServerError, "failed to update purchase status")
-			return
-		}
-	}
-
 	if _, err := tx.Exec(ctx, `UPDATE purchase_requisition_items SET planned_qty=$1 WHERE id=$2`, req.PlannedQty, itemID); err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to update planned qty")
 		return
 	}
 	tx.Exec(ctx, `UPDATE purchase_requisitions SET updated_at=now() WHERE id=$1`, requisitionID)
+	if msg, err := syncRequisitionGroupTx(ctx, tx, groupID, claims.UserID); err != nil || msg != "" {
+		syncFailed(w, msg, err)
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		respondError(w, http.StatusInternalServerError, "db commit failed")
 		return

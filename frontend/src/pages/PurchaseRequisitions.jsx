@@ -10,12 +10,11 @@ import Pager from '../components/Pager'
 
 const statusColors = {
   draft: 'bg-yellow-100 text-yellow-700',
-  pending_contact: 'bg-amber-100 text-amber-700',
-  ordered: 'bg-blue-100 text-blue-700',
+  order: 'bg-blue-100 text-blue-700',
   completed: 'bg-green-100 text-green-700',
 }
 
-const deletableStatuses = new Set(['draft', 'pending_contact'])
+const deletableStatuses = new Set(['draft'])
 
 export default function PurchaseRequisitions() {
   const canEdit = useCanEdit()

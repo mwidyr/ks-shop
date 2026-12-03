@@ -43,10 +43,6 @@ export function updateRequisitionSupplierGroup(groupId, payload) {
   return client.patch(`/purchase-requisitions/supplier-groups/${groupId}`, payload).then((res) => res.data)
 }
 
-export function submitForConfirmation(id) {
-  return client.post(`/purchase-requisitions/${id}/submit-for-confirmation`).then((res) => res.data)
-}
-
 export function confirmOrder(id) {
   return client.post(`/purchase-requisitions/${id}/confirm-order`).then((res) => res.data)
 }
