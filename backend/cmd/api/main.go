@@ -547,11 +547,6 @@ func main() {
 			r.With(edit("purchases")).Post("/purchases", purchaseH.Create)
 			r.With(edit("purchases")).Patch("/purchases/{id}", purchaseH.Update)
 			r.With(edit("purchases")).Patch("/purchases/{id}/status", purchaseH.UpdateStatus)
-			r.With(edit("purchases")).Patch("/purchases/{id}/receive", purchaseH.Receive)
-			r.With(edit("purchases")).Post("/purchases/items/{itemId}/batches", purchaseH.AddBatch)
-			r.With(edit("purchases")).Patch("/purchases/batches/{batchId}", purchaseH.UpdateBatch)
-			r.With(edit("purchases")).Delete("/purchases/batches/{batchId}", purchaseH.DeleteBatch)
-			r.With(edit("purchases")).Post("/purchases/batches/{batchId}/receive", purchaseH.ConfirmBatch)
 			r.With(edit("purchases")).Delete("/purchases/{id}", purchaseH.Delete)
 
 			// Receiving Workbench: the 3PL receives per TW tracking number. The 3PL role has this tab only (no purchases,

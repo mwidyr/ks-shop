@@ -28,10 +28,6 @@ export function updatePurchaseStatus(id, status, reason) {
   return client.patch(`/purchases/${id}/status`, { status, reason }).then((res) => res.data)
 }
 
-export function receivePurchase(id, items) {
-  return client.patch(`/purchases/${id}/receive`, items ? { items } : {}).then((res) => res.data)
-}
-
 export function deletePurchase(id) {
   return client.delete(`/purchases/${id}`).then((res) => res.data)
 }
@@ -44,22 +40,4 @@ export function getPurchaseHistory(filters) {
   if (filters?.to) params.set('to', filters.to)
   const q = params.toString()
   return client.get(`/purchases/history${q ? `?${q}` : ''}`).then((res) => res.data)
-}
-
-// Delivery batches (Split Delivery). Confirming a batch moves its actual qty from Incoming to
-// Actual Stock; the PO status (Waiting -> Partially Received -> Received) follows automatically.
-export function addPurchaseBatch(itemId, plannedQty) {
-  return client.post(`/purchases/items/${itemId}/batches`, { planned_qty: plannedQty }).then((res) => res.data)
-}
-
-export function updatePurchaseBatch(batchId, plannedQty) {
-  return client.patch(`/purchases/batches/${batchId}`, { planned_qty: plannedQty }).then((res) => res.data)
-}
-
-export function deletePurchaseBatch(batchId) {
-  return client.delete(`/purchases/batches/${batchId}`).then((res) => res.data)
-}
-
-export function confirmPurchaseBatch(batchId, receivedQty) {
-  return client.post(`/purchases/batches/${batchId}/receive`, { received_qty: receivedQty }).then((res) => res.data)
 }
