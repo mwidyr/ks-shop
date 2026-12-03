@@ -93,7 +93,7 @@ func deductShipmentStock(ctx context.Context, tx pgx.Tx, orderID int, userID *in
 		if ct.RowsAffected() == 0 {
 			continue // already deducted for this order
 		}
-		if _, err := tx.Exec(ctx, `UPDATE stock_buckets SET available_stock = available_stock - $1 WHERE variant_id=$2`, l.qty, l.variantID); err != nil {
+		if err := adjustActualTx(ctx, tx, l.variantID, -l.qty); err != nil {
 			return err
 		}
 	}
@@ -170,7 +170,10 @@ func (h *OrderHandler) ReturnReceived(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if ct.RowsAffected() == 1 {
-				tx.Exec(ctx, `UPDATE stock_buckets SET available_stock = available_stock + $1 WHERE variant_id=$2`, l.Resellable, l.VariantID)
+				if err := adjustActualTx(ctx, tx, l.VariantID, l.Resellable); err != nil {
+					respondError(w, http.StatusInternalServerError, "failed to update stock")
+					return
+				}
 				if err := reverseReturnCostTx(ctx, tx, id, l.VariantID, l.Resellable, true); err != nil {
 					respondError(w, http.StatusInternalServerError, "failed to reverse the returned cost")
 					return

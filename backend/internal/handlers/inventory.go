@@ -163,6 +163,10 @@ func (h *ProductHandler) UpdateVariantStock(w http.ResponseWriter, r *http.Reque
 		respondError(w, http.StatusNotFound, "variant not found")
 		return
 	}
+	if req.AvailableStock != beforeActual && actualFrom3PL() && !isAdmin(r) {
+		respondError(w, http.StatusForbidden, "Actual Stock is synced from the 3PL - only a Superuser can edit it manually")
+		return
+	}
 	if _, err := tx.Exec(ctx, `UPDATE stock_buckets SET available_stock=$1, incoming_stock=$2 WHERE variant_id=$3`,
 		req.AvailableStock, req.IncomingStock, variantID); err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to update stock")

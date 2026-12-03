@@ -1019,6 +1019,10 @@ func (h *ProductHandler) UpdateVariant(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusNotFound, "variant not found")
 		return
 	}
+	if req.AvailableStock != before.Available && actualFrom3PL() && !isAdmin(r) {
+		respondError(w, http.StatusForbidden, "Actual Stock is synced from the 3PL - only a Superuser can edit it manually")
+		return
+	}
 	var productCode *string
 	if err := tx.QueryRow(ctx, `
 		SELECT p.sku FROM product_variants pv JOIN products p ON p.id = pv.product_id WHERE pv.id=$1`,
@@ -1204,7 +1208,7 @@ func (h *ProductHandler) StockHistory(w http.ResponseWriter, r *http.Request) {
 		argN++
 	}
 	if direction := q.Get("direction"); direction == "in" {
-		where += " AND sm.qty >= 0 AND sm.bucket_to = 'available_stock'"
+		where += " AND sm.qty >= 0 AND (sm.bucket_to = 'available_stock' OR sm.event_type = 'purchase_received')"
 	} else if direction == "out" {
 		where += " AND sm.event_type IN ('shipment_deducted')"
 	}

@@ -214,7 +214,7 @@ func restockReturnedOrder(ctx context.Context, tx pgx.Tx, orderID int, userID *i
 		if ct.RowsAffected() != 1 {
 			continue
 		}
-		if _, err := tx.Exec(ctx, `UPDATE stock_buckets SET available_stock = available_stock + $1 WHERE variant_id=$2`, l.qty, l.variantID); err != nil {
+		if err := adjustActualTx(ctx, tx, l.variantID, l.qty); err != nil {
 			return err
 		}
 		if err := reverseReturnCostTx(ctx, tx, orderID, l.variantID, l.qty, true); err != nil {

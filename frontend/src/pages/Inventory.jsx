@@ -7,7 +7,7 @@ import BigStatCard from '../components/BigStatCard'
 import { resolveUrl } from '../utils/image'
 import { IconChevronDown } from '../components/icons'
 import { useMasterData } from '../context/MasterDataContext'
-import { useCanEdit } from '../context/AccessContext'
+import { useCanEdit, useAccess } from '../context/AccessContext'
 import TplImportModal from '../components/TplImportModal'
 import { useDebouncedValue, useMediaQuery, SEARCH_DEBOUNCE_MS } from '../utils/hooks'
 
@@ -77,6 +77,7 @@ function VariantRow({ product, variant, onSaved }) {
   const { translateColor } = useMasterData()
   const [editing, setEditing] = useState(false)
   const canEdit = useCanEdit()
+  const { isSuperUser } = useAccess()
   const [availableStock, setAvailableStock] = useState(variant.available_stock)
   const [incomingStock, setIncomingStock] = useState(variant.incoming_stock)
   const [saving, setSaving] = useState(false)
@@ -100,7 +101,9 @@ function VariantRow({ product, variant, onSaved }) {
     <input
       type="number" value={availableStock}
       onChange={(e) => setAvailableStock(e.target.value)}
-      className="w-full border border-gray-300 rounded-lg px-2 py-1 text-sm tabular-nums"
+      disabled={!isSuperUser}
+      title={isSuperUser ? undefined : 'Actual Stock is synced from the 3PL'}
+      className="w-full border border-gray-300 rounded-lg px-2 py-1 text-sm tabular-nums disabled:bg-gray-50 disabled:text-gray-500"
     />
   ) : (
     <span className={`inline-block px-2 py-1 border border-transparent ${NUM_CLASS} ${isOversell ? 'text-red-600 font-bold' : lowStock ? 'text-yellow-700 font-bold' : ''}`}>{variant.available_stock}</span>

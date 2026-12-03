@@ -49,3 +49,13 @@ final: `delivered`, `cancelled`, `return` (Returned).
 - `processing`: the batch's initial shipping Excel was exported.
 - `ready_to_ship`: the platform result was imported and the order matched.
 - `shipped`: the 3PL confirmed actual shipment.
+
+## 3PL-owned Actual (flag `ACTUAL_STOCK_FROM_3PL`, default on)
+
+Actual is synced from the 3PL inventory import (`TPLApply`), which overwrites it. With the flag on:
+
+- Purchase received: Incoming -qty only, Actual is not raised.
+- Shipment (`shipped`), returned goods received, unclaimed return: the `stock_movements` row is still written (once-only guard and audit trail) but Actual is not changed. Ordered still drops on shipment.
+- Manual edit of Actual (Inventory page, product variant form): Superuser only. Incoming stays editable as before.
+- Set `ACTUAL_STOCK_FROM_3PL=false` to restore the old movement-driven Actual.
+- Still to do: deduct cancelled / manually closed remaining PO quantity from Incoming (comes with the Receiving Workbench).

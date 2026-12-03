@@ -992,10 +992,16 @@ func confirmBatchTx(ctx context.Context, tx pgx.Tx, batchID, actual, userID int)
 	if remaining := qty - receivedSoFar; actual > remaining {
 		return fmt.Sprintf("actual received qty %d is more than the %d still outstanding on this order line - raise the order quantity first", actual, max(remaining, 0))
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE stock_buckets SET available_stock = available_stock + $1, incoming_stock = incoming_stock - $1 WHERE variant_id=$2`,
-		actual, variantID); err != nil {
+	// Incoming always drops by what arrived; Actual only rises here while we own it (see actualFrom3PL).
+	if _, err := tx.Exec(ctx, `UPDATE stock_buckets SET incoming_stock = incoming_stock - $1 WHERE variant_id=$2`, actual, variantID); err != nil {
 		return "failed to update stock"
+	}
+	if err := adjustActualTx(ctx, tx, variantID, actual); err != nil {
+		return "failed to update stock"
+	}
+	receivedTo := "available_stock"
+	if actualFrom3PL() {
+		receivedTo = "(received)"
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE purchase_item_batches SET received_qty=$1, is_received=true, received_at=now(), received_by=$2 WHERE id=$3`,
@@ -1008,8 +1014,8 @@ func confirmBatchTx(ctx context.Context, tx pgx.Tx, batchID, actual, userID int)
 	tx.Exec(ctx, `UPDATE product_variants SET cost_price=$1 WHERE id=$2`, unitCost, variantID)
 	tx.Exec(ctx, `
 		INSERT INTO stock_movements (variant_id, bucket_from, bucket_to, qty, event_type, user_id, note)
-		VALUES ($1,'(supplier)','available_stock',$2,'purchase_received',$3,$4)`,
-		variantID, actual, userID, fmt.Sprintf("purchase #%d batch received", purchaseID))
+		VALUES ($1,'incoming_stock',$5,$2,'purchase_received',$3,$4)`,
+		variantID, actual, userID, fmt.Sprintf("purchase #%d batch received", purchaseID), receivedTo)
 	// FIFO (#127): the received units become a cost layer - only physically received goods do.
 	msg, err := addReceiptLayerTx(ctx, tx, batchID, purchaseID, itemID, variantID, actual)
 	if err != nil {
