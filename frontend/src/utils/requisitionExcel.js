@@ -51,3 +51,29 @@ export function stockInRows(detail) {
 }
 
 export const stockInSheetData = (detail) => [WMS_STOCK_IN_HEADERS, ...stockInRows(detail)]
+
+// Receiving Workbench export: the same template, built from what the 3PL CONFIRMED as received on one TW tracking number.
+// 單號 is the TW number, 入庫日期 the moment of export, 數量 the confirmed actual quantity summed per SKU over every CN package.
+// rows = [{ sku, qty }] from GET /receiving/{id}/export (no cost, no supplier).
+export function receivingStockInRows(twNumber, rows, date = new Date()) {
+  const bySku = new Map()
+  for (const r of rows || []) {
+    const sku = String(r.sku || '').trim()
+    const qty = Number(r.qty) || 0
+    if (!sku || qty <= 0) continue
+    let row = bySku.get(sku)
+    if (!row) {
+      row = Array(WMS_STOCK_IN_HEADERS.length).fill('')
+      row[COL_DATE] = date
+      row[COL_NO] = String(twNumber || '')
+      row[COL_SKU] = exportSku(sku)
+      row[COL_QTY] = 0
+      row[COL_UNIT] = WMS_STOCK_IN_UNIT
+      bySku.set(sku, row)
+    }
+    row[COL_QTY] += qty
+  }
+  return [...bySku.values()]
+}
+
+export const receivingStockInSheetData = (twNumber, rows, date) => [WMS_STOCK_IN_HEADERS, ...receivingStockInRows(twNumber, rows, date)]

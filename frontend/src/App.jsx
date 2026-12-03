@@ -33,6 +33,8 @@ const PurchaseDetail = lazy(() => import('./pages/PurchaseDetail'))
 const PurchaseHistory = lazy(() => import('./pages/PurchaseHistory'))
 const ReplenishmentPlanning = lazy(() => import('./pages/ReplenishmentPlanning'))
 const PurchaseRequisitions = lazy(() => import('./pages/PurchaseRequisitions'))
+const Receiving = lazy(() => import('./pages/Receiving'))
+const ReceivingDetail = lazy(() => import('./pages/ReceivingDetail'))
 const PurchaseRequisitionDetail = lazy(() => import('./pages/PurchaseRequisitionDetail'))
 const Shipping = lazy(() => import('./pages/Shipping'))
 const ShippingWorkbench = lazy(() => import('./pages/ShippingWorkbench'))
@@ -184,6 +186,8 @@ export default function App() {
         <Route path="/purchases/:id" element={<ProtectedRoute lock><PurchaseDetail /></ProtectedRoute>} />
         <Route path="/replenishment-planning" element={<ProtectedRoute><ReplenishmentPlanning /></ProtectedRoute>} />
         <Route path="/purchase-requisitions" element={<ProtectedRoute><PurchaseRequisitions /></ProtectedRoute>} />
+        <Route path="/receiving" element={<ProtectedRoute><Receiving /></ProtectedRoute>} />
+        <Route path="/receiving/:id" element={<ProtectedRoute><ReceivingDetail /></ProtectedRoute>} />
         <Route path="/purchase-requisitions/:id" element={<ProtectedRoute lock><PurchaseRequisitionDetail /></ProtectedRoute>} />
 
         {/* Fulfillment */}

@@ -176,7 +176,7 @@ func (h *PurchaseRequisitionHandler) Detail(w http.ResponseWriter, r *http.Reque
 		WHERE id=$1 AND status='order' AND NOT EXISTS (
 			SELECT 1 FROM purchase_requisition_suppliers prs
 			JOIN purchases p ON p.id = prs.purchase_id
-			WHERE prs.requisition_id=$1 AND p.status <> 'received'
+			WHERE prs.requisition_id=$1 AND p.status NOT IN ('received', 'cancelled')
 		)`, id)
 
 	var d requisitionDetailView

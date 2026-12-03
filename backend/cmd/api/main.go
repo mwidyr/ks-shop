@@ -106,6 +106,7 @@ func main() {
 	supplierH := &handlers.SupplierHandler{DB: pool}
 	purchaseH := &handlers.PurchaseHandler{DB: pool}
 	purchaseRequisitionH := &handlers.PurchaseRequisitionHandler{DB: pool}
+	receivingH := &handlers.ReceivingHandler{DB: pool}
 	openingInventoryH := &handlers.OpeningInventoryHandler{DB: pool}
 	replenishmentH := &handlers.ReplenishmentHandler{DB: pool}
 	hostH := &handlers.HostHandler{DB: pool}
@@ -552,6 +553,27 @@ func main() {
 			r.With(edit("purchases")).Delete("/purchases/batches/{batchId}", purchaseH.DeleteBatch)
 			r.With(edit("purchases")).Post("/purchases/batches/{batchId}/receive", purchaseH.ConfirmBatch)
 			r.With(edit("purchases")).Delete("/purchases/{id}", purchaseH.Delete)
+
+			// Receiving Workbench: the 3PL receives per TW tracking number. The 3PL role has this tab only (no purchases,
+			// no purchase_requisitions), so cost never reaches it. Tracking numbers are edited by hand from the PO page.
+			r.With(view("receiving")).Get("/receiving", receivingH.List)
+			r.With(view("receiving")).Get("/receiving/{id}", receivingH.Detail)
+			r.With(view("receiving")).Get("/receiving/{id}/export", receivingH.ExportRows)
+			r.With(edit("receiving")).Post("/receiving/{id}/exported", receivingH.MarkExported)
+			r.With(edit("receiving")).Patch("/receiving/packages/{id}", receivingH.SavePackage)
+			r.With(edit("receiving")).Post("/receiving/packages/{id}/confirm", receivingH.ConfirmPackage)
+			r.With(edit("receiving")).Post("/receiving/packages/{id}/resolve-discrepancy", receivingH.ResolveDiscrepancy)
+			r.With(edit("receiving")).Post("/receiving/packages/{id}/photos", receivingH.AddPhoto)
+			r.With(edit("receiving")).Delete("/receiving/photos/{photoId}", receivingH.DeletePhoto)
+			r.With(edit("receiving")).Post("/receiving/upload", uploadH.UploadImage)
+			r.With(edit("receiving")).Post("/receiving/purchases/{id}/close-remaining", receivingH.CloseRemaining)
+			r.With(edit("receiving")).Post("/receiving/import/cn", receivingH.ImportCN)
+			r.With(edit("receiving")).Post("/receiving/import/tw", receivingH.ImportTW)
+			r.With(view("purchases")).Get("/receiving/purchases/{id}/tracking", receivingH.PurchaseTracking)
+			r.With(edit("purchases")).Post("/receiving/purchases/{id}/cn", receivingH.AddCN)
+			r.With(edit("purchases")).Delete("/receiving/purchases/{id}/cn/{pkgId}", receivingH.RemoveCN)
+			r.With(edit("purchases")).Patch("/receiving/packages/{id}/cn", receivingH.RenameCN)
+			r.With(edit("purchases")).Patch("/receiving/packages/{id}/tw", receivingH.SetTW)
 
 			r.With(view("replenishment_planning"), reportCache).Get("/replenishment", replenishmentH.List)
 			r.With(view("replenishment_planning")).Get("/replenishment/settings", replenishmentH.GetSettings)

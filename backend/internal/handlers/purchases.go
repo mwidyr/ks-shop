@@ -889,7 +889,7 @@ func (h *PurchaseHandler) Receive(w http.ResponseWriter, r *http.Request) {
 // running tx.Exec while a tx.Query result is still open is "conn busy" in pgx, and the earlier
 // inline loops ignored that error, so a cancelled/deleted PO never actually released its Incoming.
 func releaseIncomingTx(ctx context.Context, tx pgx.Tx, purchaseID int) error {
-	rows, err := tx.Query(ctx, `SELECT variant_id, GREATEST(qty - COALESCE(received_qty,0), 0) FROM purchase_items WHERE purchase_id=$1`, purchaseID)
+	rows, err := tx.Query(ctx, `SELECT variant_id, GREATEST(qty - COALESCE(received_qty,0) - closed_qty, 0) FROM purchase_items WHERE purchase_id=$1`, purchaseID)
 	if err != nil {
 		return err
 	}
@@ -954,14 +954,15 @@ func recomputePurchaseStatus(ctx context.Context, tx pgx.Tx, purchaseID int) (st
 	if !isOpenPurchaseStatus(status) {
 		return status, nil
 	}
-	var remaining, received int
+	var remaining, received, closed int
 	if err := tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM(GREATEST(qty - COALESCE(received_qty,0), 0)), 0), COALESCE(SUM(COALESCE(received_qty,0)), 0)
-		FROM purchase_items WHERE purchase_id=$1`, purchaseID).Scan(&remaining, &received); err != nil {
+		SELECT COALESCE(SUM(GREATEST(qty - COALESCE(received_qty,0) - closed_qty, 0)), 0), COALESCE(SUM(COALESCE(received_qty,0)), 0),
+		       COALESCE(SUM(closed_qty), 0)
+		FROM purchase_items WHERE purchase_id=$1`, purchaseID).Scan(&remaining, &received, &closed); err != nil {
 		return "", err
 	}
 	switch {
-	case received > 0 && remaining == 0:
+	case (received > 0 || closed > 0) && remaining == 0:
 		status = "received"
 		if _, err := tx.Exec(ctx, `UPDATE purchases SET status='received', received_at=COALESCE(received_at, now()) WHERE id=$1`, purchaseID); err != nil {
 			return "", err

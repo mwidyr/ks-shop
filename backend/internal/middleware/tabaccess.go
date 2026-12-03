@@ -31,6 +31,14 @@ func InvalidateTabAccess() {
 	tabAccessMu.Unlock()
 }
 
+// TabLevel is the caller's access level ("", "view" or "edit") to a tab; super_user is always "edit".
+func TabLevel(r *http.Request, db *pgxpool.Pool, role, tab string) (string, error) {
+	if role == "super_user" {
+		return "edit", nil
+	}
+	return cachedTabLevel(r, db, role, tab)
+}
+
 func cachedTabLevel(r *http.Request, db *pgxpool.Pool, role, tab string) (string, error) {
 	key := role + "\x00" + tab
 	tabAccessMu.RLock()
