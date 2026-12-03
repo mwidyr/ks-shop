@@ -111,14 +111,23 @@ export default function ShippingBatch() {
     }
   }
 
+  // Orders held back at export because Actual Stock no longer covers every item (checked again server-side).
+  const blockedMessage = (blocked) => blocked?.length
+    ? t('page_shipping_wb.export_blocked_stock', {
+        defaultValue: 'Not exported - insufficient Actual Stock: {{orders}}',
+        orders: blocked.map((b) => `${b.order_no} (${b.shortages.map((x) => `${x.sku} need ${x.need}, Actual ${x.have}`).join('; ')})`).join(', '),
+      })
+    : ''
+
   // Build + download a platform file. A first-time export is recorded (orders move to Processing);
   // re-downloading an earlier file only reproduces it and records nothing.
   const downloadPlatformFile = (kind, exportedAt) => run(`dl-${kind}`, async () => {
     const res = await getExportRows(id, kind, exportedAt)
-    if (res.rows.length === 0) { setError(t('page_shipping_wb.nothing_to_export')); return }
+    if (res.rows.length === 0) { setError(blockedMessage(res.blocked) || t('page_shipping_wb.nothing_to_export')); return }
     const blob = await buildPlatformExcel(provider, res.rows)
     downloadBlob(blob, exportFilename(exportedAt ? `${kind}-again` : kind, batch.batch_no, platformFileExt(provider)))
     if (!exportedAt) await recordExport(id, kind, res.rows.flatMap((r) => r.order_ids))
+    if (res.blocked?.length) setError(blockedMessage(res.blocked))
   })
 
   const downloadInitial = () => {
@@ -128,9 +137,10 @@ export default function ShippingBatch() {
 
   const downloadPacking = (exportedAt) => run('dl-pack', async () => {
     const res = await getExportRows(id, '3pl_packing', exportedAt)
-    if (res.rows.length === 0) { setError(t('page_shipping_wb.nothing_to_export')); return }
+    if (res.rows.length === 0) { setError(blockedMessage(res.blocked) || t('page_shipping_wb.nothing_to_export')); return }
     downloadBlob(await buildThreePLExcel(res.rows), exportFilename(exportedAt ? '3pl-packing-again' : '3pl-packing', batch.batch_no))
     if (!exportedAt) await recordExport(id, '3pl_packing', res.rows.flatMap((r) => r.order_ids))
+    if (res.blocked?.length) setError(blockedMessage(res.blocked))
   })
 
   // Expired Label Reprocessing: the priority 3PL file for orders whose new numbers were imported

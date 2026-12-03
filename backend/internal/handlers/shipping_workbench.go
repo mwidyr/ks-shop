@@ -581,7 +581,29 @@ func (h *ShippingWorkbenchHandler) ExportRows(w http.ResponseWriter, r *http.Req
 		}
 		sort.SliceStable(rows, func(i, j int) bool { return minSeq(rows[i]) < minSeq(rows[j]) })
 	}
-	respondJSON(w, http.StatusOK, map[string]any{"kind": kind, "provider": provider, "rows": rows})
+	// Actual Stock is checked again at export time: a shipment with any short item is held back whole.
+	blocked := []blockedShipment{}
+	if exportGuardKinds(kind) && r.URL.Query().Get("exported_at") == "" && len(rows) > 0 {
+		blocked, err = exportStockShortages(ctx, h.DB, rows)
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "failed to check stock")
+			return
+		}
+		if len(blocked) > 0 {
+			hold := map[int]bool{}
+			for _, b := range blocked {
+				hold[b.OrderID] = true
+			}
+			ok := rows[:0:0]
+			for _, row := range rows {
+				if !hold[row.OrderID] {
+					ok = append(ok, row)
+				}
+			}
+			rows = ok
+		}
+	}
+	respondJSON(w, http.StatusOK, map[string]any{"kind": kind, "provider": provider, "rows": rows, "blocked": blocked})
 }
 
 type recordExportRequest struct {
@@ -660,6 +682,18 @@ func (h *ShippingWorkbenchHandler) RecordExport(w http.ResponseWriter, r *http.R
 		}
 		if !ok {
 			respondError(w, http.StatusConflict, fmt.Sprintf("order %d (%s) cannot be part of a %s export", m.id, m.status, req.Kind))
+			return
+		}
+	}
+
+	if exportGuardKinds(req.Kind) {
+		blocked, err := guardExportStock(r, tx, req.OrderIDs)
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "failed to check stock")
+			return
+		}
+		if len(blocked) > 0 {
+			respondError(w, http.StatusConflict, "not enough Actual Stock to export: "+blockedSummary(blocked))
 			return
 		}
 	}

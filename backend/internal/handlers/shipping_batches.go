@@ -103,7 +103,7 @@ func computeEligible(r *http.Request, db queryer, provider string, now time.Time
 	if err != nil {
 		return res, err
 	}
-	remaining, skus, err := allocatableStock(r.Context(), db, variantIDs)
+	remaining, skus, err := allocatableStock(r.Context(), db, variantIDs, nil)
 	if err != nil {
 		return res, err
 	}
@@ -225,17 +225,20 @@ func loadOrderLines(ctx context.Context, db queryer, orderIDs []int) (map[int][]
 
 // allocatableStock is, per variant, Actual stock minus what unshipped batch orders already hold,
 // plus each variant's SKU for messages.
-func allocatableStock(ctx context.Context, db queryer, variantIDs []int) (map[int]int, map[int]string, error) {
+func allocatableStock(ctx context.Context, db queryer, variantIDs []int, excludeOrderIDs []int) (map[int]int, map[int]string, error) {
+	if excludeOrderIDs == nil {
+		excludeOrderIDs = []int{}
+	}
 	remaining := map[int]int{}
 	skus := map[int]string{}
 	rows, err := db.Query(ctx, `
-		SELECT pv.id, pv.sku, sb.available_stock - COALESCE((
+		SELECT pv.id, pv.sku, sb.available_stock - `+shippedSinceSyncSQL("pv.id")+` - COALESCE((
 			SELECT SUM(oi.qty) FROM order_items oi
 			JOIN orders o ON o.id = oi.order_id
 			JOIN shipping_batch_orders sbo ON sbo.order_id = o.id
-			WHERE oi.variant_id = pv.id AND o.status IN `+orderedStatusesSQL+` AND `+notYetDeductedSQL("o")+`), 0)
+			WHERE oi.variant_id = pv.id AND NOT (o.id = ANY($2)) AND o.status IN `+orderedStatusesSQL+` AND `+notYetDeductedSQL("o")+`), 0)
 		FROM product_variants pv JOIN stock_buckets sb ON sb.variant_id = pv.id
-		WHERE pv.id = ANY($1)`, variantIDs)
+		WHERE pv.id = ANY($1)`, variantIDs, excludeOrderIDs)
 	if err != nil {
 		return nil, nil, err
 	}

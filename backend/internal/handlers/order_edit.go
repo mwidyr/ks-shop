@@ -564,7 +564,7 @@ func editOrderTx(ctx context.Context, tx pgx.Tx, role string, userID, id int, re
 
 	// Batched order: the stock allocated to its batch must still cover every batched order.
 	if batchProvider(ctx, tx, id) != "" && len(variantIDs) > 0 {
-		remaining, skus, err := allocatableStock(ctx, tx, variantIDs)
+		remaining, skus, err := allocatableStock(ctx, tx, variantIDs, nil)
 		if err != nil {
 			return http.StatusInternalServerError, "failed to check batch stock"
 		}

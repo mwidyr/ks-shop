@@ -194,6 +194,10 @@ func (h *ProductHandler) TPLApply(w http.ResponseWriter, r *http.Request) {
 		}
 		changed++
 	}
+	if _, err := tx.Exec(ctx, `INSERT INTO inventory_sync_log (user_id, rows_changed, note) VALUES ($1,$2,'3PL stock import')`, userID, changed); err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to log the stock sync")
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		respondError(w, http.StatusInternalServerError, "db commit failed")
 		return

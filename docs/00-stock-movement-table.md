@@ -59,3 +59,9 @@ Actual is synced from the 3PL inventory import (`TPLApply`), which overwrites it
 - Manual edit of Actual (Inventory page, product variant form): Superuser only. Incoming stays editable as before.
 - Set `ACTUAL_STOCK_FROM_3PL=false` to restore the old movement-driven Actual.
 - Still to do: deduct cancelled / manually closed remaining PO quantity from Incoming (comes with the Receiving Workbench).
+
+## Export-time stock guard (Shipping Workbench)
+
+- Ready to Export (create batch) allocates Actual oldest shipment first, whole shipments only (unchanged).
+- The initial (platform) file and the 3PL packing file re-check Actual at export time (`shipping_stock_guard.go`): `GET .../export-rows` leaves a shipment out, with a `blocked` list, when any item is short; `POST .../exports` answers 409 if one of its orders is short now.
+- While the 3PL owns Actual, allocatable stock also subtracts units shipped after the latest 3PL import (`inventory_sync_log`, written by `TPLApply`; migration 144 seeds a baseline at deploy).
