@@ -410,6 +410,7 @@ func main() {
 			r.With(edit("shipping_workbench")).Post("/shipping-workbench/batches/{id}/exports", shippingWBH.RecordExport)
 			r.With(edit("shipping_workbench")).Post("/shipping-workbench/batches/{id}/orders/{orderId}/confirm-failed", shippingWBH.ConfirmFailed)
 			r.With(edit("shipping_workbench")).Post("/shipping-workbench/batches/{id}/orders/{orderId}/remove", shippingWBH.RemoveFromBatch)
+			r.With(edit("shipping_workbench")).Post("/shipping-workbench/batches/{id}/remove-orders", shippingWBH.RemoveOrdersFromBatch)
 			r.With(edit("shipping_workbench")).Post("/shipping-workbench/batches/{id}/expired/remove-all", shippingWBH.RemoveExpiredFromBatch)
 			r.With(edit("shipping_workbench")).Post("/shipping-workbench/batches/{id}/confirm-all-failed", shippingWBH.ConfirmAllNotCreated)
 			r.With(edit("shipping_workbench")).Post("/shipping-workbench/batches/{id}/bulk-complete", shippingWBH.BulkCompleteOrders)

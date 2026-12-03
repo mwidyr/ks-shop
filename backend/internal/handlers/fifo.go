@@ -325,7 +325,12 @@ func releaseOrderCostTx(ctx context.Context, tx pgx.Tx, orderID int) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(ctx, `UPDATE cost_allocations SET state='released', updated_at=now() WHERE order_id=$1 AND state='reserved'`, orderID)
+	if _, err = tx.Exec(ctx, `UPDATE cost_allocations SET state='released', updated_at=now() WHERE order_id=$1 AND state='reserved'`, orderID); err != nil {
+		return err
+	}
+	// The items are reservable again: with cost_reserved_at still set, an order that leaves its batch and is
+	// exported again would skip the reservation and then ship with COGS 0 (nothing taken from the layers).
+	_, err = tx.Exec(ctx, `UPDATE order_items SET cost_reserved_at=NULL, cogs_uncosted_qty=0 WHERE order_id=$1 AND cogs_finalized_at IS NULL`, orderID)
 	return err
 }
 

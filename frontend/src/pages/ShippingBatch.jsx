@@ -4,7 +4,7 @@ import { getOrder } from '../api/orders'
 import EditOrderModal from '../components/EditOrderModal'
 import { useAuth } from '../context/AuthContext'
 import { useTranslation } from 'react-i18next'
-import { confirmAllNotCreated, confirmNotCreated, removeFromBatch, removeExpiredFromBatch, getBatch, getExportRows, recordExport } from '../api/shippingWorkbench'
+import { confirmAllNotCreated, confirmNotCreated, removeFromBatch, removeOrdersFromBatch, removeExpiredFromBatch, getBatch, getExportRows, recordExport } from '../api/shippingWorkbench'
 import { buildThreePLExcel, buildPosExcel, buildPlatformExcel, downloadBlob, exportFilename, platformFileExt } from '../utils/shipping/excel'
 import ImportBox from '../components/shipping/ImportBox'
 import BulkCompleteSection from '../components/shipping/BulkCompleteSection'
@@ -65,6 +65,7 @@ export default function ShippingBatch() {
   const [showOrders, setShowOrders] = useState(false)
   const [orderSearch, setOrderSearch] = useState('')
   const [editing, setEditing] = useState(null)
+  const [selected, setSelected] = useState(() => new Set())
   const { user } = useAuth()
   // only these roles may fix a failed order and take it out of the batch (the server enforces it too)
   const canRelease = ['management', 'spv', 'warehouse', 'super_user'].includes(user?.role)
@@ -118,6 +119,27 @@ export default function ShippingBatch() {
         orders: blocked.map((b) => `${b.order_no} (${b.shortages.map((x) => `${x.sku} need ${x.need}, Actual ${x.have}`).join('; ')})`).join(', '),
       })
     : ''
+
+  // Remove from Batch (manual): chosen orders, or all of them, go back to Pending. Stock and cost are not touched.
+  const removeOrders = (orderIds, all) => {
+    const count = all ? orders.length : orderIds.length
+    const hasShipped = orders.some((o) => (all || orderIds.includes(o.order_id)) && o.status === 'shipped')
+    const msg = t('page_shipping_wb.confirm_remove_orders', {
+      defaultValue: 'Remove {{count}} order(s) from this batch and set them back to Pending? Stock and cost records are not changed.',
+      count,
+    }) + (hasShipped ? '\n\n' + t('page_shipping_wb.confirm_remove_orders_shipped', {
+      defaultValue: 'Some of these orders are already Shipped. Their shipment is voided, so they must be exported again.',
+    }) : '')
+    if (!window.confirm(msg)) return
+    run('rm-orders', async () => {
+      const r = await removeOrdersFromBatch(id, { orderIds, all })
+      setSelected(new Set())
+      if (r.skipped?.length) setError(t('page_shipping_wb.remove_orders_skipped', {
+        defaultValue: 'Not removed: {{orders}}', orders: r.skipped.map((s) => `${s.order_no} (${s.reason})`).join(', '),
+      }))
+    })
+  }
+  const toggleSelected = (orderId) => setSelected((prev) => { const n = new Set(prev); if (n.has(orderId)) n.delete(orderId); else n.add(orderId); return n })
 
   // Build + download a platform file. A first-time export is recorded (orders move to Processing);
   // re-downloading an earlier file only reproduces it and records nothing.
@@ -204,14 +226,32 @@ export default function ShippingBatch() {
         />
         {(showOrders || orderSearch.trim()) && (
           <div className="overflow-x-auto mt-2">
+            {canRelease && orders.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 mb-2">
+                <button disabled={!!busy || selected.size === 0} onClick={() => removeOrders([...selected], false)} className={ghostBtn}>
+                  {t('page_shipping_wb.remove_selected_btn', { defaultValue: 'Remove selected ({{count}})', count: selected.size })}
+                </button>
+                <button disabled={!!busy} onClick={() => removeOrders([], true)} className="text-xs font-semibold text-red-600 hover:underline">
+                  {t('page_shipping_wb.remove_all_btn', { defaultValue: 'Remove all ({{count}})', count: orders.length })}
+                </button>
+              </div>
+            )}
             <table className="w-full text-xs">
               <thead><tr className="text-left text-gray-400 uppercase border-b">
+                {canRelease && (
+                  <th className="py-1.5 pr-2 w-6">
+                    <input type="checkbox" aria-label="Select all shown orders"
+                      checked={visibleOrders.length > 0 && visibleOrders.every((o) => selected.has(o.order_id))}
+                      onChange={(e) => setSelected(e.target.checked ? new Set(visibleOrders.map((o) => o.order_id)) : new Set())} />
+                  </th>
+                )}
                 <th className="py-1.5 pr-2">#</th><th className="pr-2">{t('page_shipping_wb.col_order')}</th><th className="pr-2">{t('page_shipping_wb.col_status')}</th>
                 <th className="pr-2">{t('page_shipping_wb.platform_no')}</th><th className="pr-2">{t('page_shipping_wb.shipping_no')}</th><th>{t('page_shipping_wb.col_result')}</th>
               </tr></thead>
               <tbody>
                 {visibleOrders.map((o) => (
                   <tr key={o.order_id} className="border-b last:border-0">
+                    {canRelease && <td className="py-1.5 pr-2"><input type="checkbox" aria-label={`Select ${o.order_no}`} checked={selected.has(o.order_id)} onChange={() => toggleSelected(o.order_id)} /></td>}
                     <td className="py-1.5 pr-2 text-gray-400">{o.shipment_no}</td>
                     <td className="pr-2"><Link to={`/orders/${o.order_id}`} className="font-semibold text-brand-700 hover:underline">{o.order_no}</Link><span className="text-gray-400"> {o.customer_name}</span></td>
                     <td className="pr-2"><StatusPill status={o.status} /></td>
