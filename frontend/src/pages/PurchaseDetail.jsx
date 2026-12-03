@@ -4,122 +4,56 @@ import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   getPurchase, updatePurchase, updatePurchaseStatus, deletePurchase,
-  addPurchaseBatch, updatePurchaseBatch, deletePurchaseBatch, confirmPurchaseBatch,
 } from '../api/purchases'
+import { getPurchaseTracking, addPurchaseCn, removePurchaseCn, renamePackageCn, setPackageTw } from '../api/receiving'
 import { formatCNY } from '../utils/format'
 import { tableClasses, theadRowClasses, tbodyClasses, cardClasses } from '../components/Table'
-import { IconTrash } from '../components/icons'
 import { useMasterData } from '../context/MasterDataContext'
 import { purchaseStatusColors } from './Purchases'
 
 const isOpen = (status) => status === 'ordered' || status === 'pending_arrival' || status === 'partially_received'
 
-// One delivery batch row: Planned QTY (typed by hand, saved on blur), Actual Received QTY
-// (defaults to the planned qty until edited) and the "Received" checkbox, which confirms the batch
-// and moves its actual qty from Incoming to Actual Stock.
-function BatchRow({ batch, canEdit, canDelete, onChanged, onError }) {
+// CN / TW tracking numbers of this order. Normally they arrive through the Receiving Workbench imports;
+// this lets procurement add or fix them by hand. Receiving itself happens in the Receiving Workbench.
+function TrackingSection({ purchaseId, canEdit, onError }) {
   const { t } = useTranslation()
-  const [planned, setPlanned] = useState(String(batch.planned_qty))
-  const [actual, setActual] = useState(null) // null = follow planned
+  const [list, setList] = useState([])
+  const [cn, setCn] = useState('')
   const [busy, setBusy] = useState(false)
+  const load = () => getPurchaseTracking(purchaseId).then((d) => setList(d || [])).catch(() => {})
+  useEffect(() => { load() }, [purchaseId]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { setPlanned(String(batch.planned_qty)) }, [batch.planned_qty])
-  const actualValue = batch.is_received ? batch.received_qty : (actual ?? planned)
-
-  async function savePlanned() {
-    const n = Number(planned)
-    if (!Number.isFinite(n) || n < 0 || n === batch.planned_qty) { setPlanned(String(batch.planned_qty)); return }
-    try { await updatePurchaseBatch(batch.id, n); onChanged() } catch (err) { onError(err.response?.data?.error || t('page_purchases.batch_save_failed')) }
+  async function run(fn) {
+    setBusy(true); onError('')
+    try { await fn(); await load() } catch (err) { onError(err.response?.data?.error || t('page_receiving.err_action', { defaultValue: 'Action failed.' })) } finally { setBusy(false) }
   }
-
-  async function confirm() {
-    setBusy(true)
-    onError('')
-    try {
-      await confirmPurchaseBatch(batch.id, Number(actualValue))
-      onChanged()
-    } catch (err) {
-      onError(err.response?.data?.error || t('page_purchases.batch_confirm_failed'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function remove() {
-    try { await deletePurchaseBatch(batch.id); onChanged() } catch (err) { onError(err.response?.data?.error || t('page_purchases.delete_failed')) }
-  }
+  const askNumber = (label, current) => window.prompt(label, current || '')
 
   return (
-    <tr>
-      <td className="p-2 pl-4 text-[var(--text-primary)]">{t('page_purchases.batch_label', { n: batch.batch_no })}</td>
-      <td className="p-2">
-        {batch.is_received || !canEdit ? (
-          <span className="text-[var(--text-secondary)]">{batch.planned_qty}</span>
-        ) : (
-          <input type="number" min="0" value={planned} onChange={(e) => setPlanned(e.target.value)} onBlur={savePlanned}
-            className="w-20 border border-gray-300 rounded-lg px-2 py-1 text-sm" />
-        )}
-      </td>
-      <td className="p-2">
-        {batch.is_received ? (
-          <span className="font-bold text-green-600">{batch.received_qty}</span>
-        ) : (
-          <input type="number" min="0" value={actualValue} disabled={!canEdit} onChange={(e) => setActual(e.target.value)}
-            className="w-20 border border-gray-300 rounded-lg px-2 py-1 text-sm font-bold" />
-        )}
-      </td>
-      <td className="p-2 text-center">
-        <input type="checkbox" checked={batch.is_received} disabled={batch.is_received || !canEdit || busy || !(Number(actualValue) > 0)}
-          onChange={confirm} aria-label={t('page_purchases.col_received')} className="w-4 h-4" />
-      </td>
-      <td className="p-2 pr-4 text-right">
-        {canDelete && !batch.is_received && (
-          <button onClick={remove} title={t('page_purchases.delete_batch')} className="text-gray-400 hover:text-red-600"><IconTrash width={14} height={14} /></button>
-        )}
-      </td>
-    </tr>
-  )
-}
-
-function ItemBatches({ item, canEdit, onChanged, onError }) {
-  const { t } = useTranslation()
-  const [busy, setBusy] = useState(false)
-
-  async function addBatch() {
-    setBusy(true)
-    onError('')
-    try { await addPurchaseBatch(item.id, 0); onChanged() } catch (err) { onError(err.response?.data?.error || t('page_purchases.batch_save_failed')) } finally { setBusy(false) }
-  }
-
-  const multi = item.batches.length > 1
-  return (
-    <div className="mt-2 ml-4 mr-4 mb-3 border border-[var(--table-divider)] rounded-lg overflow-hidden">
-      <table className={tableClasses}>
-        <thead>
-          <tr className={theadRowClasses}>
-            <th className="p-2 pl-4">{t('page_purchases.col_batch')}</th>
-            <th className="p-2">{t('page_purchases.col_planned_qty')}</th>
-            <th className="p-2">{t('page_purchases.col_actual_received_qty')}</th>
-            <th className="p-2 text-center">{t('page_purchases.col_received')}</th>
-            <th className="p-2 pr-4"></th>
-          </tr>
-        </thead>
-        <tbody className={tbodyClasses}>
-          {item.batches.map((b) => (
-            <BatchRow key={b.id} batch={b} canEdit={canEdit} canDelete={canEdit && multi} onChanged={onChanged} onError={onError} />
-          ))}
-        </tbody>
-      </table>
-      <div className="flex items-center justify-between flex-wrap gap-2 px-4 py-2 border-t border-[var(--table-divider)]">
-        {item.plan_mismatch
-          ? <p className="text-xs text-amber-600">⚠ {t('page_purchases.batch_plan_warning', { plan: item.plan_total, qty: item.qty })}</p>
-          : <span />}
-        {canEdit && (
-          <button onClick={addBatch} disabled={busy} className="text-xs font-semibold text-brand-600 hover:underline disabled:opacity-40">
-            {multi ? t('page_purchases.add_batch') : t('page_purchases.split_delivery')}
-          </button>
-        )}
-      </div>
+    <div className={`${cardClasses} p-5 space-y-3`}>
+      <h3 className="font-semibold text-gray-800">{t('page_receiving.tracking_title', { defaultValue: 'CN / TW Tracking Numbers' })}</h3>
+      {list.length === 0 && <p className="text-sm text-gray-400">{t('page_receiving.tracking_empty', { defaultValue: 'No tracking numbers yet.' })}</p>}
+      {list.map((p) => (
+        <div key={p.id} className="flex flex-wrap items-center gap-3 text-sm border-b border-gray-100 pb-2">
+          <span className="font-mono font-semibold">{p.cn_number}</span>
+          <span className="text-gray-500">TW: <span className="font-mono">{p.tw_number || '–'}</span></span>
+          {p.confirmed && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-700">{t('page_receiving.confirmed', { defaultValue: 'Confirmed' })}</span>}
+          {canEdit && !p.confirmed && (
+            <span className="flex gap-3 text-xs ml-auto">
+              <button disabled={busy} className="text-brand-600 hover:underline" onClick={() => { const n = askNumber('CN', p.cn_number); if (n && n !== p.cn_number) run(() => renamePackageCn(p.id, n)) }}>{t('common.edit')} CN</button>
+              <button disabled={busy} className="text-brand-600 hover:underline" onClick={() => { const n = askNumber('TW', p.tw_number); if (n != null && n !== p.tw_number) run(() => setPackageTw(p.id, n)) }}>{t('common.edit')} TW</button>
+              <button disabled={busy} className="text-red-600 hover:underline" onClick={() => run(() => removePurchaseCn(purchaseId, p.id))}>{t('common.delete')}</button>
+            </span>
+          )}
+        </div>
+      ))}
+      {canEdit && (
+        <div className="flex gap-2">
+          <input value={cn} onChange={(e) => setCn(e.target.value)} placeholder={t('page_receiving.add_cn_ph', { defaultValue: 'Add CN tracking number' })} className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm w-64" />
+          <button disabled={busy || !cn.trim()} onClick={() => run(async () => { await addPurchaseCn(purchaseId, cn.trim()); setCn('') })}
+            className="text-sm font-semibold px-3 py-1.5 rounded-lg bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-40">{t('common.add', { defaultValue: 'Add' })}</button>
+        </div>
+      )}
     </div>
   )
 }
@@ -159,7 +93,6 @@ export default function PurchaseDetail() {
 
   function startEdit() {
     setForm({
-      expected_arrival_date: purchase.expected_arrival_date || '',
       notes: purchase.notes || '',
       items: purchase.items.map((it) => ({ id: it.id, qty: it.qty, unit_cost: it.unit_cost })),
       exchange_rate: purchase.exchange_rate ?? '',
@@ -220,12 +153,6 @@ export default function PurchaseDetail() {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
           <div><p className="text-[11px] text-gray-400 uppercase">{t('page_purchases.th_supplier')}</p><p className="text-gray-700">{purchase.supplier_name}</p></div>
           <div><p className="text-[11px] text-gray-400 uppercase">{t('page_purchases.label_order_date').replace(' *', '')}</p><p className="text-gray-700">{purchase.order_date}</p></div>
-          <div>
-            <p className="text-[11px] text-gray-400 uppercase">{t('page_purchases.label_expected_arrival')}</p>
-            {editing
-              ? <input type="date" value={form.expected_arrival_date} onChange={(e) => setForm((f) => ({ ...f, expected_arrival_date: e.target.value }))} className="border border-gray-300 rounded-lg px-2 py-1 text-sm" />
-              : <p className="text-gray-700">{purchase.expected_arrival_date || '-'}</p>}
-          </div>
           <div>
             <p className="text-[11px] text-gray-400 uppercase">{t('page_purchases.source_pr_label')}</p>
             {purchase.source_pr_no
@@ -324,17 +251,14 @@ export default function PurchaseDetail() {
                     <td className="p-2 text-[var(--text-secondary)]">{formatCNY(it.landed_unit_cost ?? it.unit_cost)}</td>
                     <td className="p-2 pr-4 font-semibold text-[var(--text-primary)]">{formatCNY(qty * cost)}</td>
                   </tr>
-                  <tr>
-                    <td colSpan={7} className="p-0">
-                      <ItemBatches item={it} canEdit={open && !editing} onChanged={reload} onError={setError} />
-                    </td>
-                  </tr>
                 </tbody>
               )
             })}
           </table>
         </div>
       </div>
+
+      <TrackingSection purchaseId={purchase.id} canEdit={open && !editing} onError={setError} />
 
       {purchase.change_log?.length > 0 && (
         <details className={`${cardClasses} p-4`}>
