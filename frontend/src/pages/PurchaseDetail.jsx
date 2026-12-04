@@ -51,7 +51,7 @@ function TrackingSection({ purchaseId, canEdit, onError }) {
         <div className="flex gap-2">
           <input value={cn} onChange={(e) => setCn(e.target.value)} placeholder={t('page_receiving.add_cn_ph', { defaultValue: 'Add CN tracking number' })} className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm w-64" />
           <button disabled={busy || !cn.trim()} onClick={() => run(async () => { await addPurchaseCn(purchaseId, cn.trim()); setCn('') })}
-            className="text-sm font-semibold px-3 py-1.5 rounded-lg bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-40">{t('common.add', { defaultValue: 'Add' })}</button>
+            className="text-sm font-semibold px-3 py-1.5 rounded-lg bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-40">{t('page_receiving.add', { defaultValue: 'Add' })}</button>
         </div>
       )}
     </div>
