@@ -7,6 +7,9 @@ export function listPurchases(filters = {}) {
   if (filters.status) params.set('status', filters.status)
   if (filters.search) params.set('search', filters.search)
   if (filters.date) params.set('date', filters.date)
+  if (filters.tab) params.set('tab', filters.tab) // in_progress | exceptions | reshipment | history
+  if (filters.from) params.set('from', filters.from)
+  if (filters.to) params.set('to', filters.to)
   if (filters.page) { params.set('page', filters.page); params.set('page_size', filters.page_size || 20) } // paged: { items, total, ... }
   const q = params.toString()
   return client.get(`/purchases${q ? `?${q}` : ''}`).then((res) => res.data)
@@ -41,3 +44,7 @@ export function getPurchaseHistory(filters) {
   const q = params.toString()
   return client.get(`/purchases/history${q ? `?${q}` : ''}`).then((res) => res.data)
 }
+
+// Exception Handling of an order whose packages are all in but whose quantities differ.
+export const supplierReshipment = (id) => client.post(`/purchases/${id}/supplier-reshipment`).then((res) => res.data)
+export const closePurchaseOrder = (id) => client.post(`/purchases/${id}/close-order`).then((res) => res.data)

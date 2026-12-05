@@ -12,6 +12,7 @@ import { formatCNY } from '../utils/format'
 import { tableClasses, theadRowClasses, tbodyClasses, cardClasses } from '../components/Table'
 import { IconTrash, IconPlus, IconChevronDown, IconClipboard } from '../components/icons'
 import { useMasterData } from '../context/MasterDataContext'
+import TrackingNumbers from '../components/TrackingNumbers'
 
 const requisitionStatusColors = {
   draft: 'bg-yellow-100 text-yellow-700',
@@ -354,6 +355,11 @@ function SupplierGroupCard({ group, requisitionStatus, onChanged, onLive, onLive
           <span className="text-sm font-mono text-[var(--text-secondary)]">{group.order_number || '–'}</span>
         )}
         {orderNumberError && <span className="text-xs text-red-600">{orderNumberError}</span>}
+      </div>
+      <div className="px-4 py-3 border-b border-[var(--table-divider)]">
+        {group.purchase_id
+          ? <TrackingNumbers purchaseId={group.purchase_id} canEdit={canEditPlanned} scope="requisitions" bare />
+          : <p className="text-xs text-gray-400">{t('page_purchase_requisitions.tracking_after_confirm', { defaultValue: 'CN / TW tracking numbers can be added once the order is confirmed.' })}</p>}
       </div>
       <div className="overflow-x-auto">
         <table className={tableClasses}>

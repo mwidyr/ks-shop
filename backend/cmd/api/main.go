@@ -566,6 +566,12 @@ func main() {
 			r.With(edit("purchases")).Delete("/receiving/purchases/{id}/cn/{pkgId}", receivingH.RemoveCN)
 			r.With(edit("purchases")).Patch("/receiving/packages/{id}/cn", receivingH.RenameCN)
 			r.With(edit("purchases")).Patch("/receiving/packages/{id}/tw", receivingH.SetTW)
+			// the same tracking editing from the Purchase Requisition page (its own tab permission)
+			r.With(view("purchase_requisitions")).Get("/purchase-requisitions/purchases/{id}/tracking", receivingH.PurchaseTracking)
+			r.With(edit("purchase_requisitions")).Post("/purchase-requisitions/purchases/{id}/cn", receivingH.AddCN)
+			r.With(edit("purchase_requisitions")).Delete("/purchase-requisitions/purchases/{id}/cn/{pkgId}", receivingH.RemoveCN)
+			r.With(edit("purchase_requisitions")).Patch("/purchase-requisitions/packages/{id}/cn", receivingH.RenameCN)
+			r.With(edit("purchase_requisitions")).Patch("/purchase-requisitions/packages/{id}/tw", receivingH.SetTW)
 
 			r.With(view("replenishment_planning"), reportCache).Get("/replenishment", replenishmentH.List)
 			r.With(view("replenishment_planning")).Get("/replenishment/settings", replenishmentH.GetSettings)
