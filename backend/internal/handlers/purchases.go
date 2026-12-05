@@ -97,6 +97,8 @@ type purchaseListItem struct {
 	OrderDate           string                 `json:"order_date"`
 	ExpectedArrivalDate *string                `json:"expected_arrival_date"`
 	Status              string                 `json:"status"`
+	DisplayStatus       string                 `json:"display_status"` // in_progress | exception | completed | cancelled
+	Reshipment          bool                   `json:"reshipment"`
 	ItemCount           int                    `json:"item_count"`
 	TotalQty            int                    `json:"total_qty"`
 	ReceivedQty         int                    `json:"received_qty"`
@@ -119,7 +121,33 @@ func (h *PurchaseHandler) List(w http.ResponseWriter, r *http.Request) {
 	if status := q.Get("status"); status != "" {
 		where += " AND p.status = " + add(status)
 	}
-	if search := strings.TrimSpace(q.Get("search")); search != "" {
+	search := strings.TrimSpace(q.Get("search"))
+	// Tabs (Procurement Orders page): in_progress, exceptions, reshipment, history. A search ignores the tab and the
+	// History date range and looks across every order.
+	if tab := q.Get("tab"); tab != "" && search == "" {
+		disp := purchaseDisplayStatusSQL("p")
+		switch tab {
+		case "in_progress":
+			where += " AND " + disp + " = 'in_progress'"
+		case "exceptions":
+			where += " AND " + disp + " = 'exception' AND p.reshipment_at IS NULL"
+		case "reshipment":
+			where += " AND " + disp + " = 'exception' AND p.reshipment_at IS NOT NULL"
+		case "history":
+			from, to := strings.TrimSpace(q.Get("from")), strings.TrimSpace(q.Get("to"))
+			if from == "" && to == "" {
+				from = jakartaDate(-30)
+			}
+			where += " AND " + disp + " IN ('completed','cancelled')"
+			if from != "" {
+				where += " AND (COALESCE(p.received_at, p.created_at) AT TIME ZONE 'Asia/Jakarta')::date >= " + add(from) + "::date"
+			}
+			if to != "" {
+				where += " AND (COALESCE(p.received_at, p.created_at) AT TIME ZONE 'Asia/Jakarta')::date <= " + add(to) + "::date"
+			}
+		}
+	}
+	if search != "" {
 		like := add(likePattern(search))
 		where += ` AND (s.name ILIKE ` + like + ` OR p.po_number ILIKE ` + like + ` OR COALESCE(p.notes,'') ILIKE ` + like + `
 			OR EXISTS (SELECT 1 FROM purchase_requisition_suppliers prs JOIN purchase_requisitions pq ON pq.id = prs.requisition_id
@@ -128,9 +156,12 @@ func (h *PurchaseHandler) List(w http.ResponseWriter, r *http.Request) {
 			           WHERE prs.purchase_id = p.id AND n.note ILIKE ` + like + `)
 			OR EXISTS (SELECT 1 FROM purchase_requisition_suppliers prs JOIN purchase_requisitions pq ON pq.id = prs.requisition_id
 			           WHERE prs.purchase_id = p.id AND pq.requisition_no ILIKE ` + like + `)
+			OR EXISTS (SELECT 1 FROM purchase_cn_packages x JOIN cn_packages cp ON cp.id = x.cn_package_id
+			           LEFT JOIN tw_shipments tw ON tw.id = cp.tw_shipment_id
+			           WHERE x.purchase_id = p.id AND (cp.cn_number ILIKE ` + like + ` OR tw.tw_number ILIKE ` + like + `))
 			OR EXISTS (SELECT 1 FROM purchase_items pi
 			           JOIN product_variants pv ON pv.id = pi.variant_id JOIN products pr ON pr.id = pv.product_id
-			           WHERE pi.purchase_id = p.id AND (pr.sku ILIKE ` + like + ` OR pv.sku ILIKE ` + like + `)))`
+			           WHERE pi.purchase_id = p.id AND (pr.sku ILIKE ` + like + ` OR pv.sku ILIKE ` + like + ` OR COALESCE(pi.supplier_product_code,'') ILIKE ` + like + `)))`
 	}
 	if date := strings.TrimSpace(q.Get("date")); date != "" {
 		where += " AND (p.created_at AT TIME ZONE 'Asia/Jakarta')::date = " + add(date) + "::date"
@@ -146,7 +177,7 @@ func (h *PurchaseHandler) List(w http.ResponseWriter, r *http.Request) {
 		SELECT p.id, p.po_number,
 		       (SELECT pq.requisition_no FROM purchase_requisition_suppliers prs
 		        JOIN purchase_requisitions pq ON pq.id = prs.requisition_id WHERE prs.purchase_id = p.id LIMIT 1),
-		       s.name, p.order_date::text, p.expected_arrival_date::text, p.status,
+		       s.name, p.order_date::text, p.expected_arrival_date::text, p.status, `+purchaseDisplayStatusSQL("p")+`, p.reshipment_at IS NOT NULL,
 		       COALESCE((SELECT COUNT(*) FROM purchase_items pi WHERE pi.purchase_id = p.id), 0),
 		       COALESCE((SELECT SUM(pi.qty) FROM purchase_items pi WHERE pi.purchase_id = p.id), 0),
 		       COALESCE((SELECT SUM(COALESCE(pi.received_qty,0)) FROM purchase_items pi WHERE pi.purchase_id = p.id), 0),
@@ -167,7 +198,7 @@ func (h *PurchaseHandler) List(w http.ResponseWriter, r *http.Request) {
 	idx := map[int]int{}
 	for rows.Next() {
 		var p purchaseListItem
-		if err := rows.Scan(&p.ID, &p.PONumber, &p.SourcePRNo, &p.SupplierName, &p.OrderDate, &p.ExpectedArrivalDate, &p.Status,
+		if err := rows.Scan(&p.ID, &p.PONumber, &p.SourcePRNo, &p.SupplierName, &p.OrderDate, &p.ExpectedArrivalDate, &p.Status, &p.DisplayStatus, &p.Reshipment,
 			&p.ItemCount, &p.TotalQty, &p.ReceivedQty, &p.TotalCost, &p.CreatedAt); err != nil {
 			continue
 		}
@@ -272,6 +303,9 @@ type purchaseDetailView struct {
 	OrderDate           string               `json:"order_date"`
 	ExpectedArrivalDate *string              `json:"expected_arrival_date"`
 	Status              string               `json:"status"`
+	DisplayStatus       string               `json:"display_status"`
+	Reshipment          bool                 `json:"reshipment"`
+	ExceptionClosed     bool                 `json:"exception_closed"`
 	Notes               string               `json:"notes"`
 	Currency            string               `json:"currency"`
 	ExchangeRate        *float64             `json:"exchange_rate"`
@@ -300,10 +334,12 @@ func (h *PurchaseHandler) Detail(w http.ResponseWriter, r *http.Request) {
 	if err := h.DB.QueryRow(ctx, `
 		SELECT p.id, p.po_number, p.supplier_id, s.name, p.order_date::text, p.expected_arrival_date::text, p.status,
 		       COALESCE(p.notes,''), p.created_at::text, p.received_at::text,
-		       p.currency, p.exchange_rate, p.discount_amount, p.shipping_amount, p.extra_amount
+		       p.currency, p.exchange_rate, p.discount_amount, p.shipping_amount, p.extra_amount,
+		       `+purchaseDisplayStatusSQL("p")+`, p.reshipment_at IS NOT NULL, p.exception_closed_at IS NOT NULL
 		FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.id=$1`, id).
 		Scan(&p.ID, &p.PONumber, &p.SupplierID, &p.SupplierName, &p.OrderDate, &p.ExpectedArrivalDate, &p.Status,
-			&p.Notes, &p.CreatedAt, &receivedAt, &p.Currency, &p.ExchangeRate, &p.DiscountAmount, &p.ShippingAmount, &p.ExtraAmount); err != nil {
+			&p.Notes, &p.CreatedAt, &receivedAt, &p.Currency, &p.ExchangeRate, &p.DiscountAmount, &p.ShippingAmount, &p.ExtraAmount,
+			&p.DisplayStatus, &p.Reshipment, &p.ExceptionClosed); err != nil {
 		respondError(w, http.StatusNotFound, "purchase not found")
 		return
 	}
@@ -954,15 +990,18 @@ func recomputePurchaseStatus(ctx context.Context, tx pgx.Tx, purchaseID int) (st
 	if !isOpenPurchaseStatus(status) {
 		return status, nil
 	}
-	var remaining, received, closed int
+	var received, differing int
+	var allReceived bool
 	if err := tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM(GREATEST(qty - COALESCE(received_qty,0) - closed_qty, 0)), 0), COALESCE(SUM(COALESCE(received_qty,0)), 0),
-		       COALESCE(SUM(closed_qty), 0)
-		FROM purchase_items WHERE purchase_id=$1`, purchaseID).Scan(&remaining, &received, &closed); err != nil {
+		SELECT COALESCE(SUM(COALESCE(received_qty,0)), 0),
+		       COUNT(*) FILTER (WHERE COALESCE(received_qty,0) + closed_qty <> qty),
+		       `+purchaseAllReceivedSQL("$1")+`
+		FROM purchase_items WHERE purchase_id=$1`, purchaseID).Scan(&received, &differing, &allReceived); err != nil {
 		return "", err
 	}
 	switch {
-	case (received > 0 || closed > 0) && remaining == 0:
+	case allReceived && differing == 0:
+		// every package is in and the quantities match: Completed. A difference stays an Exception until Close Order.
 		status = "received"
 		if _, err := tx.Exec(ctx, `UPDATE purchases SET status='received', received_at=COALESCE(received_at, now()) WHERE id=$1`, purchaseID); err != nil {
 			return "", err
@@ -976,12 +1015,35 @@ func recomputePurchaseStatus(ctx context.Context, tx pgx.Tx, purchaseID int) (st
 	return status, nil
 }
 
+// purchaseAllReceivedSQL: the Procurement Order has CN packages and every one of them sits in a TW shipment whose
+// receiving of this order is confirmed. pid = SQL for the purchase id ("$1" or "p.id").
+func purchaseAllReceivedSQL(pid string) string {
+	return `(EXISTS (SELECT 1 FROM purchase_cn_packages x WHERE x.purchase_id = ` + pid + `)
+		AND NOT EXISTS (SELECT 1 FROM purchase_cn_packages x JOIN cn_packages cp ON cp.id = x.cn_package_id
+		    WHERE x.purchase_id = ` + pid + ` AND (cp.tw_shipment_id IS NULL OR NOT EXISTS (
+		        SELECT 1 FROM receiving_confirmations rc WHERE rc.purchase_id = ` + pid + ` AND rc.tw_shipment_id = cp.tw_shipment_id AND rc.confirmed_at IS NOT NULL))))`
+}
+
+// purchaseDisplayStatusSQL: the three statuses people see - in_progress, exception (every package is in but the quantities
+// differ, until Close Order) and completed (cancelled orders stay "cancelled"). p = purchases alias.
+func purchaseDisplayStatusSQL(p string) string {
+	return `(CASE WHEN ` + p + `.status = 'received' THEN 'completed' WHEN ` + p + `.status = 'cancelled' THEN 'cancelled'
+		WHEN ` + purchaseAllReceivedSQL(p+".id") + ` AND EXISTS (SELECT 1 FROM purchase_items di WHERE di.purchase_id = ` + p + `.id
+		    AND COALESCE(di.received_qty,0) + di.closed_qty <> di.qty) THEN 'exception' ELSE 'in_progress' END)`
+}
+
 // confirmBatchTx marks one delivery batch received with the actual quantity and moves stock:
 // Incoming -= actual, Actual Stock += actual (+ a stock movement, and the variant's cost_price is
 // refreshed to the PO unit cost as before). Anything not received stays in Incoming - it is never
 // removed automatically. The caller holds the PO row lock and recomputes the PO status. Returns a
 // user-facing error message ("" on success).
 func confirmBatchTx(ctx context.Context, tx pgx.Tx, batchID, actual, userID int) string {
+	return confirmBatchCoreTx(ctx, tx, batchID, actual, userID, false)
+}
+
+// confirmBatchCoreTx is confirmBatchTx; allowOver lets the receipt exceed what is still outstanding on the line (the
+// Receiving Workbench records what physically arrived): Incoming then only drops by the outstanding part.
+func confirmBatchCoreTx(ctx context.Context, tx pgx.Tx, batchID, actual, userID int, allowOver bool) string {
 	var itemID, purchaseID, variantID, qty int
 	var unitCost float64
 	var isReceived bool
@@ -999,11 +1061,15 @@ func confirmBatchTx(ctx context.Context, tx pgx.Tx, batchID, actual, userID int)
 	}
 	var receivedSoFar int
 	tx.QueryRow(ctx, `SELECT COALESCE(SUM(received_qty),0) FROM purchase_item_batches WHERE purchase_item_id=$1 AND is_received`, itemID).Scan(&receivedSoFar)
+	incomingDrop := actual
 	if remaining := qty - receivedSoFar; actual > remaining {
-		return fmt.Sprintf("actual received qty %d is more than the %d still outstanding on this order line - raise the order quantity first", actual, max(remaining, 0))
+		if !allowOver {
+			return fmt.Sprintf("actual received qty %d is more than the %d still outstanding on this order line - raise the order quantity first", actual, max(remaining, 0))
+		}
+		incomingDrop = max(remaining, 0)
 	}
-	// Incoming always drops by what arrived; Actual only rises here while we own it (see actualFrom3PL).
-	if _, err := tx.Exec(ctx, `UPDATE stock_buckets SET incoming_stock = incoming_stock - $1 WHERE variant_id=$2`, actual, variantID); err != nil {
+	// Incoming drops by what arrived (never below what was ordered); Actual only rises here while we own it (see actualFrom3PL).
+	if _, err := tx.Exec(ctx, `UPDATE stock_buckets SET incoming_stock = incoming_stock - $1 WHERE variant_id=$2`, incomingDrop, variantID); err != nil {
 		return "failed to update stock"
 	}
 	if err := adjustActualTx(ctx, tx, variantID, actual); err != nil {

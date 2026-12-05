@@ -34,8 +34,8 @@ type trackingImportWarning struct {
 }
 
 type trackingImportSummary struct {
-	Matched    int             `json:"matched"`    // tracking numbers newly attached
-	Duplicates int             `json:"duplicates"` // already there, skipped without touching them
+	Matched    int                     `json:"matched"`    // tracking numbers newly attached
+	Duplicates int                     `json:"duplicates"` // already there, skipped without touching them
 	Warnings   []trackingImportWarning `json:"warnings"`
 }
 
@@ -48,7 +48,7 @@ func linkPackageToPurchaseTx(ctx context.Context, tx pgx.Tx, packageID, purchase
 	if ct.RowsAffected() == 0 {
 		return false, nil
 	}
-	return true, ensurePackageItemsTx(ctx, tx, packageID, purchaseID)
+	return true, nil
 }
 
 // upsertPackageTx finds or creates the CN package of a tracking number.
@@ -277,7 +277,7 @@ func (h *ReceivingHandler) RemoveCN(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 	var confirmed bool
-	if err := tx.QueryRow(ctx, `SELECT confirmed_at IS NOT NULL FROM cn_packages WHERE id=$1 FOR UPDATE`, pkgID).Scan(&confirmed); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT `+packageReceivedSQL("cp")+` FROM cn_packages cp WHERE cp.id=$1 FOR UPDATE`, pkgID).Scan(&confirmed); err != nil {
 		respondError(w, http.StatusNotFound, "tracking number not found")
 		return
 	}
@@ -285,9 +285,13 @@ func (h *ReceivingHandler) RemoveCN(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusConflict, "goods were already received on this package - it cannot be removed")
 		return
 	}
-	tx.Exec(ctx, `DELETE FROM cn_package_items WHERE cn_package_id=$1 AND purchase_item_id IN (SELECT id FROM purchase_items WHERE purchase_id=$2)`, pkgID, pid)
 	tx.Exec(ctx, `DELETE FROM purchase_cn_packages WHERE purchase_id=$1 AND cn_package_id=$2`, pid, pkgID)
 	tx.Exec(ctx, `DELETE FROM cn_packages cp WHERE cp.id=$1 AND NOT EXISTS (SELECT 1 FROM purchase_cn_packages WHERE cn_package_id=cp.id)`, pkgID)
+	// the last unreceived package is gone: the order may now be fully received
+	if err := finishPurchaseIfDoneTx(ctx, tx, pid); err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to update the Procurement Order")
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		respondError(w, http.StatusInternalServerError, "db commit failed")
 		return
@@ -303,7 +307,7 @@ func (h *ReceivingHandler) RenameCN(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "a tracking number is required")
 		return
 	}
-	ct, err := h.DB.Exec(r.Context(), `UPDATE cn_packages SET cn_number=$1 WHERE id=$2 AND confirmed_at IS NULL`, cleanTracking(req.Number), id)
+	ct, err := h.DB.Exec(r.Context(), `UPDATE cn_packages cp SET cn_number=$1 WHERE cp.id=$2 AND NOT `+packageReceivedSQL("cp"), cleanTracking(req.Number), id)
 	if err != nil {
 		if isUniqueViolation(err) {
 			respondError(w, http.StatusConflict, "this CN tracking number already exists")
@@ -337,12 +341,12 @@ func (h *ReceivingHandler) SetTW(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 	var confirmed bool
 	var oldTW *int
-	if err := tx.QueryRow(ctx, `SELECT confirmed_at IS NOT NULL, tw_shipment_id FROM cn_packages WHERE id=$1 FOR UPDATE`, id).Scan(&confirmed, &oldTW); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT `+packageReceivedSQL("cp")+`, cp.tw_shipment_id FROM cn_packages cp WHERE cp.id=$1 FOR UPDATE`, id).Scan(&confirmed, &oldTW); err != nil {
 		respondError(w, http.StatusNotFound, "package not found")
 		return
 	}
 	if confirmed {
-		respondError(w, http.StatusConflict, "this package is already confirmed")
+		respondError(w, http.StatusConflict, "goods were already received on this package")
 		return
 	}
 	var newTW *int
@@ -376,7 +380,7 @@ func (h *ReceivingHandler) PurchaseTracking(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	rows, err := h.DB.Query(r.Context(), `
-		SELECT cp.id, cp.cn_number, COALESCE(t.tw_number,''), cp.confirmed_at IS NOT NULL
+		SELECT cp.id, cp.cn_number, COALESCE(t.tw_number,''), `+packageReceivedSQL("cp")+`
 		FROM purchase_cn_packages pcp JOIN cn_packages cp ON cp.id = pcp.cn_package_id
 		LEFT JOIN tw_shipments t ON t.id = cp.tw_shipment_id
 		WHERE pcp.purchase_id=$1 ORDER BY cp.id`, pid)
