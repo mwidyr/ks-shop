@@ -6,6 +6,7 @@ import {
   createSupplierNote, createSupplierPriceReference, deleteSupplierPriceReference,
 } from '../api/suppliers'
 import TagsInput from '../components/TagsInput'
+import SourceSelect from '../components/SourceSelect'
 import { resolveUrl } from '../utils/image'
 
 const statuses = ['active', 'paused', 'inactive']
@@ -101,7 +102,7 @@ export default function SupplierDetail() {
             </select>
           </Field>
           <Field label={t('page_suppliers.field_source')}>
-            <input value={form.source} onChange={(e) => setForm((s) => ({ ...s, source: e.target.value }))} className="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm" />
+            <SourceSelect value={form.source} onChange={(v) => setForm((s) => ({ ...s, source: v }))} manage />
           </Field>
           <Field label={t('page_suppliers.field_category')}>
             <TagsInput value={form.category} onChange={(v) => setForm((s) => ({ ...s, category: v }))} placeholder={t('page_suppliers.placeholder_category')} />

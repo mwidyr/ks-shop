@@ -13,6 +13,8 @@ import { tableClasses, theadRowClasses, tbodyClasses, cardClasses } from '../com
 import { IconTrash, IconPlus, IconChevronDown, IconClipboard } from '../components/icons'
 import { useMasterData } from '../context/MasterDataContext'
 import TrackingNumbers from '../components/TrackingNumbers'
+import Bulk1688Buttons from '../components/Bulk1688Buttons'
+import { listRequisitionSources } from '../api/supplierSources'
 
 const requisitionStatusColors = {
   draft: 'bg-yellow-100 text-yellow-700',
@@ -450,9 +452,21 @@ function SupplierGroupCard({ group, requisitionStatus, onChanged, onLive, onLive
   )
 }
 
+// The requisition's Source while it has no products yet (then it locks).
+function SourcePicker({ value, onChange }) {
+  const [options, setOptions] = useState([])
+  useEffect(() => { listRequisitionSources().then(setOptions).catch(() => {}) }, [])
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)} className="border border-gray-300 rounded-lg px-2 py-1 text-sm">
+      {options.map((o) => <option key={o.id} value={o.name}>{o.name}</option>)}
+    </select>
+  )
+}
+
 export default function PurchaseRequisitionDetail() {
   const { t } = useTranslation()
   const { id } = useParams()
+  const canEditPlanned = (d) => !!d && d.status !== 'completed' // an Ordered requisition stays editable until Completed
   const navigate = useNavigate()
   const [detail, setDetail] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -520,6 +534,10 @@ export default function PurchaseRequisitionDetail() {
     reload()
   }
 
+  async function changeSource(value) {
+    try { await updatePurchaseRequisition(id, { supplier_source: value }); reload() } catch (e) { setError(e.response?.data?.error || t('page_purchase_requisitions.source_change_failed', { defaultValue: 'The Source could not be changed.' })) }
+  }
+
   async function saveNote() {
     await updatePurchaseRequisition(id, { note: noteDraft })
     setEditingNote(false)
@@ -584,6 +602,7 @@ export default function PurchaseRequisitionDetail() {
             </span>
           </div>
           <div className="flex items-center gap-2 relative">
+            {detail.supplier_source === '1688' && <Bulk1688Buttons requisition={detail} canEdit={canEditPlanned(detail)} onChanged={reload} />}
             <button
               onClick={exportStockInExcel}
               disabled={totalSkus === 0}
@@ -624,9 +643,15 @@ export default function PurchaseRequisitionDetail() {
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4 text-sm">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-4 text-sm">
             <div><p className="text-[11px] text-gray-400 uppercase">{t('page_purchase_requisitions.header_created_date')}</p><p className="text-gray-700">{new Date(detail.created_at).toLocaleDateString()}</p></div>
             <div><p className="text-[11px] text-gray-400 uppercase">{t('page_purchase_requisitions.header_created_by')}</p><p className="text-gray-700">{detail.created_by_name || '-'}</p></div>
+            <div>
+              <p className="text-[11px] text-gray-400 uppercase">{t('page_purchase_requisitions.supplier_source', { defaultValue: 'Supplier Source' })}</p>
+              {detail.supplier_source != null && !detail.source_locked && canEditPlanned(detail)
+                ? <SourcePicker value={detail.supplier_source} onChange={changeSource} />
+                : <p className="text-gray-700 font-semibold" title={detail.source_locked ? t('page_purchase_requisitions.source_locked', { defaultValue: 'Locked once products are added' }) : ''}>{detail.supplier_source || '–'}</p>}
+            </div>
             <div><p className="text-[11px] text-gray-400 uppercase">{t('page_purchase_requisitions.header_last_updated')}</p><p className="text-gray-700">{new Date(detail.updated_at).toLocaleString()}</p></div>
             <div><p className="text-[11px] text-gray-400 uppercase">{t('page_purchase_requisitions.header_note')}</p><p className="text-gray-700 truncate">{detail.note || '–'}</p></div>
           </div>

@@ -112,7 +112,8 @@
       "employee_list": "Daftar Karyawan",
       "shift_schedule": "Jadwal Shift",
       "payroll": "Penggajian",
-      "bonus_ranking": "Peringkat Bonus"
+      "bonus_ranking": "Peringkat Bonus",
+      "mapping_1688": "Mapping SKU 1688"
     },
     "settings": "Pengaturan Sistem"
   },
@@ -1949,7 +1950,12 @@
     "status_active": "Aktif",
     "status_inactive": "Nonaktif",
     "status_paused": "Dijeda",
-    "title": "Manajemen Supplier"
+    "title": "Manajemen Supplier",
+    "source_failed": "Aksi gagal.",
+    "source_delete_confirm": "Hapus Source \"{{name}}\"?",
+    "source_none": "— Tanpa source —",
+    "source_manage": "Kelola",
+    "source_new_ph": "Nama source baru"
   },
   "page_transactions": {
     "description": "Riwayat semua transaksi pembayaran & refund.",
@@ -2340,7 +2346,16 @@
     "missing_supplier_dismiss": "Tutup",
     "export_wms": "Ekspor Excel (WMS 進倉單)",
     "export_wms_failed": "Gagal mengekspor file Excel.",
-    "tracking_after_confirm": "Nomor resi CN / TW dapat ditambahkan setelah order dikonfirmasi."
+    "tracking_after_confirm": "Nomor resi CN / TW dapat ditambahkan setelah order dikonfirmasi.",
+    "create_failed": "Gagal membuat permintaan pembelian.",
+    "th_source": "Source",
+    "new_title": "Permintaan Pembelian Baru",
+    "supplier_source": "Source Supplier",
+    "choose_source": "Pilih source…",
+    "source_hint": "Hanya supplier aktif dari source yang dipilih yang tersedia.",
+    "create_requisition": "Buat Permintaan",
+    "source_change_failed": "Source tidak dapat diubah.",
+    "source_locked": "Terkunci setelah produk ditambahkan"
   },
   "page_colors": {
     "add_button": "+ Tambah",
@@ -4117,5 +4132,50 @@
     "card_split_shipments": "Pengiriman Terpisah",
     "card_pending_receiving": "Menunggu Penerimaan",
     "card_history": "Riwayat"
+  },
+  "page_1688": {
+    "shipping_title": "Informasi Pengiriman",
+    "recipient_name": "Nama Penerima",
+    "recipient_phone": "Telepon Penerima",
+    "shipping_address": "Alamat Pengiriman",
+    "saved": "Tersimpan",
+    "save_failed": "Gagal menyimpan",
+    "save_changes": "Simpan Perubahan",
+    "system_sku": "SKU Sistem",
+    "item_ref": "ID / URL 1688",
+    "paste_hint": "Spesifikasi harus sama persis dengan spesifikasi asli di 1688 dan boleh dikosongkan. Anda dapat menempel beberapa baris dari spreadsheet.",
+    "save_mapping": "Simpan Mapping",
+    "load_failed": "Gagal memuat produk.",
+    "title": "Mapping SKU 1688",
+    "subtitle": "Hanya dipakai untuk membuat Excel pesanan massal 1688. Tidak mengubah produk, SKU, stok, harga, atau biaya.",
+    "product_mapping": "Mapping Produk",
+    "search_ph": "Cari Produk / SKU / Supplier",
+    "all_status": "Semua Status",
+    "status_full": "Termapping Penuh",
+    "status_partial": "Termapping Sebagian",
+    "status_unmapped": "Belum Termapping",
+    "col_product": "Produk",
+    "col_mapping": "Mapping",
+    "col_action": "Aksi",
+    "mapping_btn": "Mapping",
+    "empty": "Tidak ada produk dari supplier 1688.",
+    "nothing_to_export": "Permintaan pembelian ini tidak punya produk untuk diekspor.",
+    "export_failed": "Ekspor gagal.",
+    "shipping_required": "Nama penerima, nomor telepon, dan alamat wajib diisi.",
+    "import_columns": "Ini bukan file hasil pesanan 1688 (perlu sheet 【系统-已下单】 dengan kolom C dan R).",
+    "import_failed": "File tidak dapat diimpor.",
+    "w_sku_not_found": "SKU tidak ada di permintaan ini",
+    "w_no_order_number": "Tidak ada nomor order 1688 yang dapat dipakai",
+    "w_conflict": "Nomor order berbeda untuk bagian supplier yang sama",
+    "w_taken": "Nomor order tidak tersimpan",
+    "export_btn": "Ekspor Excel 1688",
+    "import_btn": "Impor Hasil Order 1688",
+    "unmapped_title": "Ekspor diblokir: ada SKU tanpa mapping 1688",
+    "unmapped_hint": "Mapping SKU ini di Pengaturan 1688, lalu ekspor lagi.",
+    "shipping_saved_hint": "Disimpan untuk ekspor berikutnya dan dipakai bersama semua orang.",
+    "export_confirm": "Ekspor",
+    "import_result_title": "Hasil order 1688",
+    "import_assigned": "{{n}} bagian supplier mendapat Nomor Order.",
+    "w_not_ordered": "Tidak dipesan di 1688"
   }
 }

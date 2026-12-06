@@ -112,7 +112,8 @@
       "employee_list": "員工名單",
       "shift_schedule": "排班表",
       "payroll": "薪資",
-      "bonus_ranking": "獎金排行"
+      "bonus_ranking": "獎金排行",
+      "mapping_1688": "1688 SKU 對應"
     },
     "settings": "系統設定"
   },
@@ -1949,7 +1950,12 @@
     "status_active": "啟用中",
     "status_inactive": "已停用",
     "status_paused": "暫停",
-    "title": "供應商管理"
+    "title": "供應商管理",
+    "source_failed": "操作失敗。",
+    "source_delete_confirm": "刪除來源「{{name}}」？",
+    "source_none": "— 無來源 —",
+    "source_manage": "管理",
+    "source_new_ph": "新來源名稱"
   },
   "page_transactions": {
     "description": "所有付款與退款交易的紀錄。",
@@ -2340,7 +2346,16 @@
     "missing_supplier_dismiss": "關閉",
     "export_wms": "匯出 Excel（進倉單格式）",
     "export_wms_failed": "無法匯出 Excel 檔案。",
-    "tracking_after_confirm": "訂單確認後即可新增 CN / TW 運單號。"
+    "tracking_after_confirm": "訂單確認後即可新增 CN / TW 運單號。",
+    "create_failed": "無法建立採購申請。",
+    "th_source": "來源",
+    "new_title": "新增採購申請",
+    "supplier_source": "供應商來源",
+    "choose_source": "選擇來源…",
+    "source_hint": "只會顯示所選來源中狀態為啟用的供應商。",
+    "create_requisition": "建立採購申請",
+    "source_change_failed": "無法變更來源。",
+    "source_locked": "加入商品後即鎖定"
   },
   "page_colors": {
     "add_button": "+ 新增",
@@ -4117,5 +4132,50 @@
     "card_split_shipments": "分批出貨",
     "card_pending_receiving": "待收貨",
     "card_history": "歷史紀錄"
+  },
+  "page_1688": {
+    "shipping_title": "收件資訊",
+    "recipient_name": "收件人姓名",
+    "recipient_phone": "收件人手機",
+    "shipping_address": "收貨地址",
+    "saved": "已儲存",
+    "save_failed": "無法儲存",
+    "save_changes": "儲存變更",
+    "system_sku": "系統 SKU",
+    "item_ref": "1688 商品 ID / 連結",
+    "paste_hint": "規格必須與 1688 原始規格完全一致，可留空。可從試算表一次貼上多列。",
+    "save_mapping": "儲存對應",
+    "load_failed": "無法載入商品。",
+    "title": "1688 SKU 規格對應",
+    "subtitle": "僅用於建立 1688 批量下單 Excel，不會更動商品、SKU、庫存、價格或成本。",
+    "product_mapping": "商品對應",
+    "search_ph": "搜尋商品 / SKU / 供應商",
+    "all_status": "全部狀態",
+    "status_full": "已完全對應",
+    "status_partial": "部分對應",
+    "status_unmapped": "未對應",
+    "col_product": "商品",
+    "col_mapping": "對應",
+    "col_action": "操作",
+    "mapping_btn": "對應",
+    "empty": "沒有 1688 供應商的商品。",
+    "nothing_to_export": "此採購申請沒有可匯出的商品。",
+    "export_failed": "匯出失敗。",
+    "shipping_required": "必須填寫收件人姓名、手機與地址。",
+    "import_columns": "這不是 1688 下單結果檔（需有「【系统-已下单】」工作表，且含 C、R 欄）。",
+    "import_failed": "無法匯入此檔案。",
+    "w_sku_not_found": "此採購申請中找不到該 SKU",
+    "w_no_order_number": "沒有可用的 1688 訂單編號",
+    "w_conflict": "同一供應商區塊出現不同訂單編號",
+    "w_taken": "訂單編號未儲存",
+    "export_btn": "匯出 1688 Excel",
+    "import_btn": "匯入 1688 下單結果",
+    "unmapped_title": "無法匯出：有 SKU 尚未對應 1688",
+    "unmapped_hint": "請先在 1688 設定中對應這些 SKU，再重新匯出。",
+    "shipping_saved_hint": "會儲存供下次匯出使用，所有人共用。",
+    "export_confirm": "匯出",
+    "import_result_title": "1688 下單結果",
+    "import_assigned": "已為 {{n}} 個供應商區塊填入訂單編號。",
+    "w_not_ordered": "1688 未下單"
   }
 }

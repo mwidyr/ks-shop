@@ -13,8 +13,8 @@ export function getPurchaseRequisition(id) {
   return client.get(`/purchase-requisitions/${id}`).then((res) => res.data)
 }
 
-export function createPurchaseRequisition() {
-  return client.post('/purchase-requisitions', {}).then((res) => res.data)
+export function createPurchaseRequisition(supplierSource) {
+  return client.post('/purchase-requisitions', { supplier_source: supplierSource }).then((res) => res.data)
 }
 
 export function updatePurchaseRequisition(id, payload) {

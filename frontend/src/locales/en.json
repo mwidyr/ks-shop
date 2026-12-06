@@ -112,7 +112,8 @@
       "employee_list": "Employee List",
       "shift_schedule": "Shift Schedule",
       "payroll": "Payroll",
-      "bonus_ranking": "Bonus Ranking"
+      "bonus_ranking": "Bonus Ranking",
+      "mapping_1688": "1688 SKU Mapping"
     },
     "settings": "System Settings"
   },
@@ -1949,7 +1950,12 @@
     "status_active": "Active",
     "status_inactive": "Inactive",
     "status_paused": "Paused",
-    "title": "Supplier Management"
+    "title": "Supplier Management",
+    "source_failed": "Action failed.",
+    "source_delete_confirm": "Delete the Source \"{{name}}\"?",
+    "source_none": "— No source —",
+    "source_manage": "Manage",
+    "source_new_ph": "New source name"
   },
   "page_transactions": {
     "description": "History of all payment transactions & refunds.",
@@ -2340,7 +2346,16 @@
     "missing_supplier_dismiss": "Dismiss",
     "export_wms": "Export Excel (WMS 進倉單)",
     "export_wms_failed": "Could not export the Excel file.",
-    "tracking_after_confirm": "CN / TW tracking numbers can be added once the order is confirmed."
+    "tracking_after_confirm": "CN / TW tracking numbers can be added once the order is confirmed.",
+    "create_failed": "Could not create the requisition.",
+    "th_source": "Source",
+    "new_title": "New Requisition",
+    "supplier_source": "Supplier Source",
+    "choose_source": "Choose a source…",
+    "source_hint": "Only active suppliers from the selected source will be available.",
+    "create_requisition": "Create Requisition",
+    "source_change_failed": "The Source could not be changed.",
+    "source_locked": "Locked once products are added"
   },
   "page_colors": {
     "add_button": "+ Add",
@@ -4117,5 +4132,50 @@
     "card_split_shipments": "Split Shipments",
     "card_pending_receiving": "Pending Receiving",
     "card_history": "History"
+  },
+  "page_1688": {
+    "shipping_title": "Shipping Information",
+    "recipient_name": "Recipient Name",
+    "recipient_phone": "Recipient Phone",
+    "shipping_address": "Shipping Address",
+    "saved": "Saved",
+    "save_failed": "Could not save",
+    "save_changes": "Save Changes",
+    "system_sku": "System SKU",
+    "item_ref": "1688 ID / URL",
+    "paste_hint": "Specifications must match the original 1688 specifications exactly and may be left blank. You can paste several rows from a spreadsheet.",
+    "save_mapping": "Save Mapping",
+    "load_failed": "Failed to load products.",
+    "title": "1688 SKU Mapping",
+    "subtitle": "Only used to build the 1688 bulk order Excel. It never changes products, SKUs, stock, prices or cost.",
+    "product_mapping": "Product Mapping",
+    "search_ph": "Search Product / SKU / Supplier",
+    "all_status": "All Status",
+    "status_full": "Fully Mapped",
+    "status_partial": "Partially Mapped",
+    "status_unmapped": "Unmapped",
+    "col_product": "Product",
+    "col_mapping": "Mapping",
+    "col_action": "Action",
+    "mapping_btn": "Mapping",
+    "empty": "No products from 1688 suppliers.",
+    "nothing_to_export": "This requisition has no products to export.",
+    "export_failed": "The export failed.",
+    "shipping_required": "Recipient name, phone number and address are required.",
+    "import_columns": "This is not a 1688 order results file (sheet 【系统-已下单】 with columns C and R).",
+    "import_failed": "The file could not be imported.",
+    "w_sku_not_found": "SKU not in this requisition",
+    "w_no_order_number": "No usable 1688 order number",
+    "w_conflict": "A different order number for the same supplier section",
+    "w_taken": "Order number not saved",
+    "export_btn": "Export 1688 Excel",
+    "import_btn": "Import 1688 Order Results",
+    "unmapped_title": "Export blocked: SKUs without a 1688 mapping",
+    "unmapped_hint": "Map these SKUs in 1688 Settings, then export again.",
+    "shipping_saved_hint": "Saved for the next export and shared by everyone.",
+    "export_confirm": "Export",
+    "import_result_title": "1688 order results",
+    "import_assigned": "{{n}} supplier section(s) got their Order Number.",
+    "w_not_ordered": "Not ordered on 1688"
   }
 }
