@@ -308,6 +308,11 @@ func (h *SupplierHandler) Create(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "invalid status")
 		return
 	}
+	req.Source = strings.TrimSpace(req.Source)
+	if req.Source != "" && !sourceExists(h.DB, r, req.Source) {
+		respondError(w, http.StatusBadRequest, "choose a Source from the list (add it there first)")
+		return
+	}
 	mixedColor := true
 	if req.MixedColorAllowed != nil {
 		mixedColor = *req.MixedColorAllowed
@@ -341,6 +346,11 @@ func (h *SupplierHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if !validSupplierStatuses[req.status()] {
 		respondError(w, http.StatusBadRequest, "invalid status")
+		return
+	}
+	req.Source = strings.TrimSpace(req.Source)
+	if req.Source != "" && !sourceExists(h.DB, r, req.Source) {
+		respondError(w, http.StatusBadRequest, "choose a Source from the list (add it there first)")
 		return
 	}
 	mixedColor := true

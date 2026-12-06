@@ -107,6 +107,8 @@ func main() {
 	purchaseH := &handlers.PurchaseHandler{DB: pool}
 	purchaseRequisitionH := &handlers.PurchaseRequisitionHandler{DB: pool}
 	receivingH := &handlers.ReceivingHandler{DB: pool}
+	sourceH := &handlers.SupplierSourceHandler{DB: pool}
+	mapping1688H := &handlers.Mapping1688Handler{DB: pool}
 	openingInventoryH := &handlers.OpeningInventoryHandler{DB: pool}
 	replenishmentH := &handlers.ReplenishmentHandler{DB: pool}
 	hostH := &handlers.HostHandler{DB: pool}
@@ -551,6 +553,23 @@ func main() {
 
 			// Receiving Workbench: the 3PL receives per TW tracking number. The 3PL role has this tab only (no purchases,
 			// no purchase_requisitions), so cost never reaches it. Tracking numbers are edited by hand from the PO page.
+			// Supplier Sources (Supplier Profile dropdown; the requisition's "New" popup reads them too)
+			r.With(view("suppliers")).Get("/supplier-sources", sourceH.List)
+			r.With(view("purchase_requisitions")).Get("/purchase-requisitions/sources", sourceH.List)
+			r.With(edit("suppliers")).Post("/supplier-sources", sourceH.Create)
+			r.With(edit("suppliers")).Delete("/supplier-sources/{id}", sourceH.Delete)
+
+			// 1688 bulk ordering: SKU mapping page, shared shipping information, requisition export / import
+			r.With(view("mapping_1688")).Get("/mapping-1688/shipping", mapping1688H.GetShipping)
+			r.With(edit("mapping_1688")).Put("/mapping-1688/shipping", mapping1688H.SaveShipping)
+			r.With(view("mapping_1688")).Get("/mapping-1688/products", mapping1688H.Products)
+			r.With(view("mapping_1688")).Get("/mapping-1688/products/{id}/skus", mapping1688H.SKUs)
+			r.With(edit("mapping_1688")).Put("/mapping-1688/products/{id}/skus", mapping1688H.SaveSKUs)
+			r.With(view("purchase_requisitions")).Get("/purchase-requisitions/shipping-1688", mapping1688H.GetShipping)
+			r.With(edit("purchase_requisitions")).Put("/purchase-requisitions/shipping-1688", mapping1688H.SaveShipping)
+			r.With(view("purchase_requisitions")).Get("/purchase-requisitions/{id}/export-1688", mapping1688H.ExportData)
+			r.With(edit("purchase_requisitions")).Post("/purchase-requisitions/{id}/import-1688", mapping1688H.ImportResults)
+
 			r.With(view("receiving")).Get("/receiving", receivingH.List)
 			r.With(view("receiving")).Get("/receiving/{id}", receivingH.Detail)
 			r.With(view("receiving")).Get("/receiving/{id}/export", receivingH.ExportRows)

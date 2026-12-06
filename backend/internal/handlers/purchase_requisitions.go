@@ -38,13 +38,14 @@ type PurchaseRequisitionHandler struct {
 var validRequisitionSupplierStatuses = map[string]bool{"pending_contact": true, "confirmed": true}
 
 type requisitionListItem struct {
-	ID            int     `json:"id"`
-	RequisitionNo string  `json:"requisition_no"`
-	Status        string  `json:"status"`
-	SupplierCount int     `json:"supplier_count"`
-	TotalAmount   float64 `json:"total_amount"`
-	CreatedAt     string  `json:"created_at"`
-	CompletedAt   *string `json:"completed_at"`
+	ID             int     `json:"id"`
+	RequisitionNo  string  `json:"requisition_no"`
+	Status         string  `json:"status"`
+	SupplierCount  int     `json:"supplier_count"`
+	TotalAmount    float64 `json:"total_amount"`
+	CreatedAt      string  `json:"created_at"`
+	CompletedAt    *string `json:"completed_at"`
+	SupplierSource *string `json:"supplier_source"`
 }
 
 func (h *PurchaseRequisitionHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +58,7 @@ func (h *PurchaseRequisitionHandler) List(w http.ResponseWriter, r *http.Request
 		limit = pg.limitSQL(&listArgs)
 	}
 	rows, err := h.DB.Query(r.Context(), `
-		SELECT pr.id, pr.requisition_no, pr.status, pr.created_at::text, pr.completed_at::text,
+		SELECT pr.id, pr.requisition_no, pr.status, pr.created_at::text, pr.completed_at::text, pr.supplier_source,
 		       COALESCE((SELECT COUNT(*) FROM purchase_requisition_suppliers prs WHERE prs.requisition_id = pr.id), 0),
 		       COALESCE((
 		           SELECT SUM(pri.planned_qty * COALESCE(pri.unit_cost, NULLIF(p.cost_rmb, 0), 0))
@@ -81,7 +82,7 @@ func (h *PurchaseRequisitionHandler) List(w http.ResponseWriter, r *http.Request
 	list := []requisitionListItem{}
 	for rows.Next() {
 		var it requisitionListItem
-		if err := rows.Scan(&it.ID, &it.RequisitionNo, &it.Status, &it.CreatedAt, &it.CompletedAt, &it.SupplierCount, &it.TotalAmount); err != nil {
+		if err := rows.Scan(&it.ID, &it.RequisitionNo, &it.Status, &it.CreatedAt, &it.CompletedAt, &it.SupplierSource, &it.SupplierCount, &it.TotalAmount); err != nil {
 			continue
 		}
 		list = append(list, it)
@@ -148,15 +149,17 @@ type requisitionSupplierView struct {
 }
 
 type requisitionDetailView struct {
-	ID            int                       `json:"id"`
-	RequisitionNo string                    `json:"requisition_no"`
-	Status        string                    `json:"status"`
-	CreatedAt     string                    `json:"created_at"`
-	UpdatedAt     string                    `json:"updated_at"`
-	CompletedAt   *string                   `json:"completed_at"`
-	CreatedByName string                    `json:"created_by_name"`
-	Note          string                    `json:"note"`
-	Suppliers     []requisitionSupplierView `json:"suppliers"`
+	ID             int                       `json:"id"`
+	RequisitionNo  string                    `json:"requisition_no"`
+	Status         string                    `json:"status"`
+	CreatedAt      string                    `json:"created_at"`
+	UpdatedAt      string                    `json:"updated_at"`
+	CompletedAt    *string                   `json:"completed_at"`
+	CreatedByName  string                    `json:"created_by_name"`
+	Note           string                    `json:"note"`
+	SupplierSource *string                   `json:"supplier_source"`
+	SourceLocked   bool                      `json:"source_locked"`
+	Suppliers      []requisitionSupplierView `json:"suppliers"`
 }
 
 func (h *PurchaseRequisitionHandler) Detail(w http.ResponseWriter, r *http.Request) {
@@ -182,11 +185,12 @@ func (h *PurchaseRequisitionHandler) Detail(w http.ResponseWriter, r *http.Reque
 	var d requisitionDetailView
 	if err := h.DB.QueryRow(ctx, `
 		SELECT pr.id, pr.requisition_no, pr.status, pr.created_at::text, pr.updated_at::text, pr.completed_at::text,
-		       COALESCE(u.name, ''), COALESCE(pr.note, '')
+		       COALESCE(u.name, ''), COALESCE(pr.note, ''), pr.supplier_source,
+		       EXISTS (SELECT 1 FROM purchase_requisition_items pri JOIN purchase_requisition_suppliers prs ON prs.id = pri.requisition_supplier_id WHERE prs.requisition_id = pr.id)
 		FROM purchase_requisitions pr
 		LEFT JOIN users u ON u.id = pr.created_by
 		WHERE pr.id=$1`, id).
-		Scan(&d.ID, &d.RequisitionNo, &d.Status, &d.CreatedAt, &d.UpdatedAt, &d.CompletedAt, &d.CreatedByName, &d.Note); err != nil {
+		Scan(&d.ID, &d.RequisitionNo, &d.Status, &d.CreatedAt, &d.UpdatedAt, &d.CompletedAt, &d.CreatedByName, &d.Note, &d.SupplierSource, &d.SourceLocked); err != nil {
 		respondError(w, http.StatusNotFound, "requisition not found")
 		return
 	}
@@ -242,8 +246,8 @@ func (h *PurchaseRequisitionHandler) Detail(w http.ResponseWriter, r *http.Reque
 		if optRows, err := h.DB.Query(ctx, `
 			SELECT vs.variant_id, vs.supplier_id, s.name, COALESCE(vs.supplier_product_code,''), vs.ref_price, vs.is_preferred
 			FROM variant_suppliers vs JOIN suppliers s ON s.id = vs.supplier_id
-			WHERE vs.variant_id = ANY($1) AND vs.is_active
-			ORDER BY vs.is_preferred DESC, s.name`, variantIDs); err == nil {
+			WHERE vs.variant_id = ANY($1) AND vs.is_active AND ($2 = '' OR (s.status = 'active' AND s.source = $2))
+			ORDER BY vs.is_preferred DESC, s.name`, variantIDs, sourceOrEmpty(d.SupplierSource)); err == nil {
 			for optRows.Next() {
 				var vid int
 				var o requisitionSupplierOption
@@ -291,12 +295,24 @@ func (h *PurchaseRequisitionHandler) Detail(w http.ResponseWriter, r *http.Reque
 }
 
 // Create starts a new empty draft requisition.
+type createRequisitionRequest struct {
+	SupplierSource string `json:"supplier_source"`
+}
+
+// Create starts a Draft requisition; its Supplier Source (one of the Supplier Profile options) is required.
 func (h *PurchaseRequisitionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	claims := appmw.GetClaims(r)
+	var body createRequisitionRequest
+	_ = decodeJSON(r, &body)
+	source := strings.TrimSpace(body.SupplierSource)
+	if source == "" || !sourceExists(h.DB, r, source) {
+		respondError(w, http.StatusBadRequest, "choose a Supplier Source")
+		return
+	}
 	var id int
 	if err := h.DB.QueryRow(r.Context(), `
-		INSERT INTO purchase_requisitions (requisition_no, status, created_by) VALUES ('', 'draft', $1) RETURNING id`,
-		claims.UserID).Scan(&id); err != nil {
+		INSERT INTO purchase_requisitions (requisition_no, status, created_by, supplier_source) VALUES ('', 'draft', $1, $2) RETURNING id`,
+		claims.UserID, source).Scan(&id); err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to create requisition")
 		return
 	}
@@ -308,7 +324,8 @@ func (h *PurchaseRequisitionHandler) Create(w http.ResponseWriter, r *http.Reque
 }
 
 type updateRequisitionRequest struct {
-	Note *string `json:"note"`
+	Note           *string `json:"note"`
+	SupplierSource *string `json:"supplier_source"`
 }
 
 // UpdateRequisition sets the requisition-level Note (distinct from each Supplier group's own
@@ -323,6 +340,33 @@ func (h *PurchaseRequisitionHandler) UpdateRequisition(w http.ResponseWriter, r 
 	if err := decodeJSON(r, &req); err != nil {
 		respondError(w, http.StatusBadRequest, "invalid request body")
 		return
+	}
+	if req.SupplierSource != nil {
+		src := strings.TrimSpace(*req.SupplierSource)
+		var current *string
+		var status string
+		var hasItems bool
+		if err := h.DB.QueryRow(r.Context(), `
+			SELECT supplier_source, status, EXISTS (SELECT 1 FROM purchase_requisition_items pri
+			    JOIN purchase_requisition_suppliers prs ON prs.id = pri.requisition_supplier_id WHERE prs.requisition_id = $1)
+			FROM purchase_requisitions WHERE id=$1`, id).Scan(&current, &status, &hasItems); err != nil {
+			respondError(w, http.StatusNotFound, "requisition not found")
+			return
+		}
+		if src != sourceOrEmpty(current) {
+			if hasItems || !requisitionEditable(status) {
+				respondError(w, http.StatusConflict, "the Supplier Source is locked once products have been added")
+				return
+			}
+			if src == "" || !sourceExists(h.DB, r, src) {
+				respondError(w, http.StatusBadRequest, "choose a Supplier Source")
+				return
+			}
+			if _, err := h.DB.Exec(r.Context(), `UPDATE purchase_requisitions SET supplier_source=$1, updated_at=now() WHERE id=$2`, src, id); err != nil {
+				respondError(w, http.StatusInternalServerError, "failed to update requisition")
+				return
+			}
+		}
 	}
 	if req.Note != nil {
 		if _, err := h.DB.Exec(r.Context(), `UPDATE purchase_requisitions SET note=$1, updated_at=now() WHERE id=$2`, *req.Note, id); err != nil {
@@ -346,26 +390,68 @@ const errMissingSupplier = "this product has no Supplier set - assign one in Pro
 // resolveRequisitionSupplier picks the supplier for a variant (#125, #126): the requested one when
 // it is linked to the variant (or is the product's default supplier), else the variant's preferred
 // active supplier, else any active linked one, else the product's default supplier. ok=false: none.
-func resolveRequisitionSupplier(ctx context.Context, db *pgxpool.Pool, variantID int, requested *int) (supplierID int, ok bool) {
+//
+// A requisition with a Supplier Source (every new one) only takes ACTIVE suppliers of that Source; source "" (an older
+// requisition) keeps the unrestricted behaviour.
+func resolveRequisitionSupplier(ctx context.Context, db *pgxpool.Pool, variantID int, requested *int, source string) (supplierID int, ok bool) {
 	var productSupplier *int
 	db.QueryRow(ctx, `SELECT p.supplier_id FROM product_variants pv JOIN products p ON p.id = pv.product_id WHERE pv.id=$1`, variantID).Scan(&productSupplier)
+	// allowed: the supplier belongs to the requisition's Source and is Active (always true without a Source)
+	allowed := func(id int) bool {
+		if source == "" {
+			return true
+		}
+		var yes bool
+		db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM suppliers WHERE id=$1 AND status='active' AND source=$2)`, id, source).Scan(&yes)
+		return yes
+	}
 	if requested != nil {
 		var linked bool
 		db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM variant_suppliers WHERE variant_id=$1 AND supplier_id=$2 AND is_active)`, variantID, *requested).Scan(&linked)
-		if linked || (productSupplier != nil && *productSupplier == *requested) {
+		if (linked || (productSupplier != nil && *productSupplier == *requested)) && allowed(*requested) {
 			return *requested, true
 		}
 		return 0, false
 	}
-	if err := db.QueryRow(ctx, `
+	rows, err := db.Query(ctx, `
 		SELECT supplier_id FROM variant_suppliers WHERE variant_id=$1 AND is_active
-		ORDER BY is_preferred DESC, id LIMIT 1`, variantID).Scan(&supplierID); err == nil {
-		return supplierID, true
+		ORDER BY is_preferred DESC, id`, variantID)
+	if err == nil {
+		var ids []int
+		for rows.Next() {
+			var id int
+			if rows.Scan(&id) == nil {
+				ids = append(ids, id)
+			}
+		}
+		rows.Close()
+		for _, id := range ids {
+			if allowed(id) {
+				return id, true
+			}
+		}
+		if source != "" {
+			return 0, false // linked suppliers exist but none is an active one of this Source
+		}
 	}
-	if productSupplier != nil {
+	if productSupplier != nil && allowed(*productSupplier) {
 		return *productSupplier, true
 	}
 	return 0, false
+}
+
+func sourceOrEmpty(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// requisitionSource is the Supplier Source of a requisition ("" for an older one without).
+func requisitionSource(ctx context.Context, db *pgxpool.Pool, requisitionID int) string {
+	var src *string
+	db.QueryRow(ctx, `SELECT supplier_source FROM purchase_requisitions WHERE id=$1`, requisitionID).Scan(&src)
+	return sourceOrEmpty(src)
 }
 
 // requisitionDefaultCostSQL is a line's default unit cost in CNY: the product's Product Cost (RMB) from Product
@@ -411,10 +497,14 @@ func (h *PurchaseRequisitionHandler) AddItem(w http.ResponseWriter, r *http.Requ
 		respondError(w, http.StatusNotFound, "variant not found")
 		return
 	}
-	supplierID, ok := resolveRequisitionSupplier(ctx, h.DB, req.VariantID, req.SupplierID)
+	supplierID, ok := resolveRequisitionSupplier(ctx, h.DB, req.VariantID, req.SupplierID, requisitionSource(ctx, h.DB, requisitionID))
 	if !ok {
 		if req.SupplierID != nil {
 			respondError(w, http.StatusBadRequest, "this supplier is not linked to the product")
+			return
+		}
+		if src := requisitionSource(ctx, h.DB, requisitionID); src != "" {
+			respondError(w, http.StatusUnprocessableEntity, "this product has no active supplier from this requisition's Source ("+src+")")
 			return
 		}
 		respondError(w, http.StatusUnprocessableEntity, errMissingSupplier)
@@ -504,7 +594,7 @@ func (h *PurchaseRequisitionHandler) ChangeItemSupplier(w http.ResponseWriter, r
 		respondJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
 	}
-	supplierID, ok := resolveRequisitionSupplier(ctx, h.DB, variantID, &req.SupplierID)
+	supplierID, ok := resolveRequisitionSupplier(ctx, h.DB, variantID, &req.SupplierID, requisitionSource(ctx, h.DB, requisitionID))
 	if !ok {
 		respondError(w, http.StatusBadRequest, "this supplier is not linked to the product")
 		return
