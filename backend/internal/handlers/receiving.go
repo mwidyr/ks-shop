@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -508,6 +509,7 @@ func (h *ReceivingHandler) Detail(w http.ResponseWriter, r *http.Request) {
 			FROM purchase_items pi JOIN product_variants pv ON pv.id = pi.variant_id JOIN products pr ON pr.id = pv.product_id
 			WHERE pi.purchase_id = ANY($1) ORDER BY pi.purchase_id, pi.id`, ids)
 		if err != nil {
+			log.Printf("receiving workbench tw=%d: load order lines: %v", id, err)
 			respondError(w, http.StatusInternalServerError, "failed to load order lines")
 			return
 		}
@@ -516,6 +518,7 @@ func (h *ReceivingHandler) Detail(w http.ResponseWriter, r *http.Request) {
 			var l receivingLine
 			if err := lineRows.Scan(&pid, &l.ItemID, &l.ImageURL, &l.ProductCode, &l.SupplierCode, &l.SKU, &l.ProductName, &l.Color, &l.Size, &l.Ordered, &total); err != nil {
 				lineRows.Close()
+				log.Printf("receiving workbench tw=%d: scan order line: %v", id, err)
 				respondError(w, http.StatusInternalServerError, "failed to load order lines")
 				return
 			}
