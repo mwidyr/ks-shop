@@ -36,7 +36,8 @@ func (h *ReceivingHandler) canSeeProcurement(r *http.Request) bool {
 	return err == nil && (lvl == "view" || lvl == "edit")
 }
 
-const productImageSQL = `COALESCE(NULLIF(pr.image_url,''), (SELECT pim.url FROM product_images pim WHERE pim.product_id = pr.id ORDER BY pim.sort_order, pim.id LIMIT 1))`
+// products.image_url was dropped in migration 010: the image is the first row of product_images.
+const productImageSQL = `(SELECT pim.url FROM product_images pim WHERE pim.product_id = pr.id ORDER BY pim.sort_order, pim.id LIMIT 1)`
 
 // packageReceivedSQL: a CN package whose TW shipment has a confirmed receiving of one of the orders it carries.
 // cp = cn_packages alias.
