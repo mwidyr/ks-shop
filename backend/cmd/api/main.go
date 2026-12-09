@@ -114,6 +114,20 @@ func main() {
 	hostH := &handlers.HostHandler{DB: pool}
 	hostLocationH := &handlers.HostLocationHandler{DB: pool}
 	returnH := &handlers.ReturnHandler{DB: pool}
+	returnRecordH := &handlers.ReturnRecordHandler{DB: pool}
+	returnRecordH.Notify = func(text string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cfg := telegramStore.LoadConfig(ctx)
+		token := telegramStore.Token(ctx)
+		if !cfg.SendEnabled || cfg.GlobalChatID == "" || token == "" {
+			log.Printf("return management notification (Telegram not sending): %s", text)
+			return
+		}
+		if err := telegram.Send(ctx, token, cfg.GlobalChatID, text); err != nil {
+			log.Printf("return management notification: %v", err)
+		}
+	}
 	perfDashboardH := &handlers.PerformanceDashboardHandler{DB: pool}
 	hostAnalyticsH := &handlers.HostAnalyticsHandler{DB: pool}
 	perfComparisonH := &handlers.PerformanceComparisonHandler{DB: pool}
@@ -654,6 +668,14 @@ func main() {
 			r.With(edit("returns")).Post("/returns", returnH.Create)
 			r.With(edit("returns")).Patch("/returns/{id}/approve", returnH.Approve)
 			r.With(edit("returns")).Patch("/returns/{id}/reject", returnH.Reject)
+
+			// Return Management: 3PL return Excel import, Pending Exceptions and Return History.
+			r.With(view("returns")).Get("/return-records/summary", returnRecordH.Summary)
+			r.With(view("returns")).Get("/return-records", returnRecordH.List)
+			r.With(view("returns")).Get("/return-records/{id}", returnRecordH.Get)
+			r.With(edit("returns")).Post("/return-records/import", returnRecordH.Import)
+			r.With(edit("returns")).Patch("/return-records/{id}/order", returnRecordH.ChooseOrder)
+			r.With(edit("returns")).Post("/return-records/{id}/resolve", returnRecordH.Resolve)
 
 			r.With(view("performance_dashboard"), reportCache).Get("/performance-dashboard/summary", perfDashboardH.Summary)
 			r.With(view("performance_dashboard"), reportCache).Get("/performance-dashboard/host-ranking", perfDashboardH.HostRanking)
