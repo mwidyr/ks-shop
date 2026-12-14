@@ -17,8 +17,9 @@ export function importReturnRows(rows) {
   return client.post('/return-records/import', { rows }).then((res) => res.data)
 }
 
-export function chooseReturnOrder(id, orderId) {
-  return client.patch(`/return-records/${id}/order`, { order_id: orderId }).then((res) => res.data)
+// orderIds: every order the parcel belongs to (the orders of one merged shipment are always chosen together)
+export function chooseReturnOrder(id, orderIds) {
+  return client.patch(`/return-records/${id}/order`, { order_ids: [].concat(orderIds) }).then((res) => res.data)
 }
 
 export function resolveReturnRecord(id, note) {

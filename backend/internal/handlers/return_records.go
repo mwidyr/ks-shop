@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -92,7 +93,7 @@ func findReturnOrders(ctx context.Context, q returnQuerier, key, phone string) (
 		}
 		got, err := queryIDs(ctx, q, `
 			SELECT o.id FROM orders o JOIN customers c ON c.id = o.customer_id
-			WHERE o.status IN ('shipped','delivered','return')
+			WHERE o.status IN ('shipped','arrived','delivered','return')
 			  AND regexp_replace(c.phone, '\D', '', 'g') = ANY($1)
 			  AND NOT EXISTS (SELECT 1 FROM return_records rr WHERE o.id = ANY(rr.order_ids))
 			ORDER BY o.id`, variants)
@@ -108,17 +109,17 @@ func findReturnOrders(ctx context.Context, q returnQuerier, key, phone string) (
 	if err != nil {
 		return nil, "", nil, err
 	}
-	if len(ids) == 1 {
-		return expanded, method, nil, nil
-	}
-	var groups, members int
-	if err := q.QueryRow(ctx, `SELECT COUNT(DISTINCT group_id), COUNT(*) FROM order_shipment_group_members WHERE order_id = ANY($1)`, ids).Scan(&groups, &members); err != nil {
+	// every merged shipment is one parcel, so it counts once however many of its orders matched
+	var units int
+	if err := q.QueryRow(ctx, `
+		SELECT COUNT(DISTINCT COALESCE('g' || m.group_id::text, 'o' || o.id::text))
+		FROM orders o LEFT JOIN order_shipment_group_members m ON m.order_id = o.id WHERE o.id = ANY($1)`, expanded).Scan(&units); err != nil {
 		return nil, "", nil, err
 	}
-	if groups == 1 && members == len(ids) {
-		return expanded, method, nil, nil // one merged shipment
+	if units == 1 {
+		return expanded, method, nil, nil
 	}
-	return nil, method, ids, nil
+	return nil, method, expanded, nil // a person chooses; a merged shipment's orders are listed together
 }
 
 func queryIDs(ctx context.Context, q returnQuerier, sql string, args ...any) ([]int, error) {
@@ -203,7 +204,7 @@ func markOrdersReturned(ctx context.Context, tx pgx.Tx, orderIDs []int, userID *
 		if err := tx.QueryRow(ctx, `SELECT status FROM orders WHERE id=$1 FOR UPDATE`, id).Scan(&st); err != nil {
 			return err
 		}
-		if st == "shipped" || st == "delivered" {
+		if st == "shipped" || st == "arrived" || st == "delivered" {
 			if err := applyStatusChange(ctx, tx, id, st, "return", userID, "Return "+returnNo+" (3PL return)"); err != nil {
 				return err
 			}
@@ -422,6 +423,7 @@ type returnOrderView struct {
 	PickupStoreName string `json:"pickup_store_name"`
 	SalesChannel    string `json:"sales_channel"`
 	ItemQty         int    `json:"item_qty"`
+	GroupID         int    `json:"group_id,omitempty"` // merged shipment the order belongs to
 }
 
 type returnRecordView struct {
@@ -474,7 +476,8 @@ func loadReturnOrders(ctx context.Context, q returnQuerier, ids []int) (map[int]
 	}
 	rows, err := q.Query(ctx, `
 		SELECT o.id, o.order_no, o.status, COALESCE(o.platform_order_no,''), COALESCE(o.tracking_number,''), c.name, c.phone, COALESCE(pc.name,''),
-		       COALESCE(o.pickup_store_name,''), o.sales_channel, COALESCE((SELECT SUM(oi.qty) FROM order_items oi WHERE oi.order_id = o.id),0)
+		       COALESCE(o.pickup_store_name,''), o.sales_channel, COALESCE((SELECT SUM(oi.qty) FROM order_items oi WHERE oi.order_id = o.id),0),
+		       COALESCE((SELECT gm.group_id FROM order_shipment_group_members gm WHERE gm.order_id = o.id LIMIT 1),0)
 		FROM orders o JOIN customers c ON c.id = o.customer_id LEFT JOIN pickup_chains pc ON pc.id = o.pickup_chain_id
 		WHERE o.id = ANY($1)`, ids)
 	if err != nil {
@@ -483,7 +486,7 @@ func loadReturnOrders(ctx context.Context, q returnQuerier, ids []int) (map[int]
 	defer rows.Close()
 	for rows.Next() {
 		var o returnOrderView
-		if err := rows.Scan(&o.ID, &o.OrderNo, &o.Status, &o.PlatformOrderNo, &o.TrackingNumber, &o.CustomerName, &o.CustomerPhone, &o.PickupChainName, &o.PickupStoreName, &o.SalesChannel, &o.ItemQty); err != nil {
+		if err := rows.Scan(&o.ID, &o.OrderNo, &o.Status, &o.PlatformOrderNo, &o.TrackingNumber, &o.CustomerName, &o.CustomerPhone, &o.PickupChainName, &o.PickupStoreName, &o.SalesChannel, &o.ItemQty, &o.GroupID); err != nil {
 			return nil, err
 		}
 		out[o.ID] = o
@@ -492,6 +495,18 @@ func loadReturnOrders(ctx context.Context, q returnQuerier, ids []int) (map[int]
 }
 
 func fillReturnOrders(ctx context.Context, q returnQuerier, views []returnRecordView, withCandidates bool) error {
+	if withCandidates {
+		// a merged shipment is always listed whole, also on returns saved before that was the rule
+		for i := range views {
+			if len(views[i].candidateIDs) > 0 {
+				exp, err := expandShipmentGroups(ctx, q, views[i].candidateIDs)
+				if err != nil {
+					return err
+				}
+				views[i].candidateIDs = exp
+			}
+		}
+	}
 	var all []int
 	for _, v := range views {
 		all = append(all, v.orderIDs...)
@@ -651,10 +666,19 @@ func (h *ReturnRecordHandler) Get(w http.ResponseWriter, r *http.Request) {
 func (h *ReturnRecordHandler) ChooseOrder(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.Atoi(chi.URLParam(r, "id"))
 	var req struct {
-		OrderID int `json:"order_id"`
+		OrderID  int   `json:"order_id"`
+		OrderIDs []int `json:"order_ids"`
 	}
-	if err != nil || decodeJSON(r, &req) != nil || req.OrderID == 0 {
+	if err != nil || decodeJSON(r, &req) != nil {
 		respondError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	chosen := req.OrderIDs
+	if req.OrderID != 0 {
+		chosen = append(chosen, req.OrderID)
+	}
+	if len(chosen) == 0 {
+		respondError(w, http.StatusBadRequest, "choose at least one order")
 		return
 	}
 	ctx := r.Context()
@@ -675,19 +699,23 @@ func (h *ReturnRecordHandler) ChooseOrder(w http.ResponseWriter, r *http.Request
 		respondError(w, http.StatusConflict, "this return is already resolved")
 		return
 	}
-	allowed := false
-	for _, c := range cands {
-		if c == req.OrderID {
-			allowed = true
-		}
-	}
-	if !allowed {
-		respondError(w, http.StatusBadRequest, "that order is not one of the matching orders")
+	// the candidates plus the other orders of their merged shipments (returns saved before merged shipments were listed
+	// together only hold the orders that matched the phone number)
+	pool, err := expandShipmentGroups(ctx, tx, cands)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to load orders")
 		return
+	}
+	for _, c := range chosen {
+		if !slices.Contains(pool, c) {
+			respondError(w, http.StatusBadRequest, "that order is not one of the matching orders")
+			return
+		}
 	}
 	var lines []returnLine
 	_ = json.Unmarshal(linesJSON, &lines)
-	ids, err := expandShipmentGroups(ctx, tx, []int{req.OrderID})
+	// a merged shipment travels as one parcel: choosing one of its orders chooses them all
+	ids, err := expandShipmentGroups(ctx, tx, chosen)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to load order")
 		return

@@ -23,16 +23,34 @@ function Field({ label, children }) {
 
 // Review Return Exception: order information, the item comparison (discrepancies in red), notes and Resolve. A resolved
 // return opens read-only with its original discrepancies, note, operator and time.
+const uniq = (list) => [...new Set(list.filter(Boolean))]
+
+// Candidates in display units: the orders of one merged shipment travel as one parcel, so they are one block.
+function candidateUnits(candidates = []) {
+  const units = []
+  const byGroup = {}
+  for (const c of candidates) {
+    if (c.group_id) {
+      if (!byGroup[c.group_id]) { byGroup[c.group_id] = { key: `g${c.group_id}`, group: c.group_id, orders: [] }; units.push(byGroup[c.group_id]) }
+      byGroup[c.group_id].orders.push(c)
+    } else {
+      units.push({ key: `o${c.id}`, group: 0, orders: [c] })
+    }
+  }
+  return units
+}
+
 export default function ReturnReviewModal({ id, onClose, onChanged }) {
   const { t } = useTranslation()
   const canEdit = useCanEdit()
   const [rec, setRec] = useState(null)
   const [note, setNote] = useState('')
+  const [selected, setSelected] = useState([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')  // a message, or true for "could not load"
 
   useEffect(() => {
-    getReturnRecord(id).then((r) => { setRec(r); setNote(r.note || '') }).catch(() => setError(true))
+    getReturnRecord(id).then((r) => { setRec(r); setNote(r.note || ''); setSelected(r.orders?.map((o) => o.id) || []) }).catch(() => setError(true))
   }, [id])
 
   async function act(fn) {
@@ -48,9 +66,14 @@ export default function ReturnReviewModal({ id, onClose, onChanged }) {
     }
   }
 
-  async function choose(orderId) {
-    const r = await act(() => chooseReturnOrder(id, orderId))
-    if (r) { setRec(r); onChanged?.() }
+  function toggleUnit(unit) {
+    const ids = unit.orders.map((o) => o.id)
+    setSelected((sel) => (ids.every((i) => sel.includes(i)) ? sel.filter((i) => !ids.includes(i)) : [...new Set([...sel, ...ids])]))
+  }
+
+  async function choose() {
+    const r = await act(() => chooseReturnOrder(id, selected))
+    if (r) { setRec(r); setSelected(r.orders?.map((o) => o.id) || []); onChanged?.() }
   }
 
   async function resolve() {
@@ -60,6 +83,7 @@ export default function ReturnReviewModal({ id, onClose, onChanged }) {
 
   const pending = rec?.status === 'exception'
   const order = rec?.orders?.[0]
+  const orders = rec?.orders || []
   const cmp = rec?.comparison || []
   const originalItems = cmp.reduce((n, c) => n + (c.order_qty || 0), 0)
   const returnedItems = cmp.reduce((n, c) => n + (c.received_qty || 0), 0)
@@ -78,10 +102,10 @@ export default function ReturnReviewModal({ id, onClose, onChanged }) {
         {rec && (
           <>
             <div className="grid grid-cols-2 gap-4 pb-4 border-b border-gray-100">
-              <Field label={t('page_return_mgmt.f_order_no')}>{order?.order_no}</Field>
+              <Field label={t('page_return_mgmt.f_order_no')}>{orders.map((o) => o.order_no).join(', ')}</Field>
               <Field label={t('page_return_mgmt.f_return_date')}>{rec.return_date}</Field>
-              <Field label={t('page_return_mgmt.f_platform_no')}>{order?.platform_order_no}</Field>
-              <Field label={t('page_return_mgmt.f_shipping_no')}>{order?.tracking_number}</Field>
+              <Field label={t('page_return_mgmt.f_platform_no')}>{uniq(orders.map((o) => o.platform_order_no)).join(', ')}</Field>
+              <Field label={t('page_return_mgmt.f_shipping_no')}>{uniq(orders.map((o) => o.tracking_number)).join(', ')}</Field>
               <Field label={t('page_return_mgmt.f_return_no')}>{rec.return_no}</Field>
               <Field label={t('page_return_mgmt.f_phone')}>{rec.customer_phone || order?.customer_phone}</Field>
               <div>
@@ -90,7 +114,7 @@ export default function ReturnReviewModal({ id, onClose, onChanged }) {
                   ? <p className="text-sm font-semibold text-orange-700">{t('page_return_mgmt.status_pending')}</p>
                   : <p className="text-sm font-semibold text-green-700">{t('page_return_mgmt.status_returned')}</p>}
               </div>
-              {order && <Field label={t('page_return_mgmt.f_order_status')}><StatusPill status={order.status} /></Field>}
+              {order && <Field label={t('page_return_mgmt.f_order_status')}><span className="flex flex-wrap gap-1">{orders.map((o) => <StatusPill key={o.id} status={o.status} />)}</span></Field>}
             </div>
 
             {pending && rec.reasons.length > 0 && (
@@ -101,24 +125,34 @@ export default function ReturnReviewModal({ id, onClose, onChanged }) {
               </div>
             )}
 
-            {needsChoice && (
+            {pending && rec.candidates?.length > 0 && (
               <div className="mt-4">
-                <p className="text-sm font-semibold text-gray-800 mb-1">{t('page_return_mgmt.choose_title')}</p>
+                <p className="text-sm font-semibold text-gray-800">{needsChoice ? t('page_return_mgmt.choose_title') : t('page_return_mgmt.choose_change_title')}</p>
+                <p className="text-xs text-gray-500 mb-1.5">{t('page_return_mgmt.choose_hint')}</p>
                 <div className="border border-gray-200 rounded-lg divide-y divide-gray-100">
-                  {rec.candidates?.map((c) => (
-                    <div key={c.id} className="px-3 py-2 flex items-center justify-between gap-3 text-sm">
-                      <div className="min-w-0">
-                        <p className="font-semibold text-gray-800">{c.order_no} <StatusPill status={c.status} /></p>
-                        <p className="text-xs text-gray-500 truncate">{c.customer_name} · {c.pickup_chain_name} {c.pickup_store_name} · {t('page_return_mgmt.items_count', { count: c.item_qty })}</p>
-                      </div>
-                      {canEdit && (
-                        <button disabled={busy} onClick={() => choose(c.id)} className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50 shrink-0">
-                          {t('page_return_mgmt.choose')}
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                  {candidateUnits(rec.candidates).map((unit) => {
+                    const checked = unit.orders.every((o) => selected.includes(o.id))
+                    return (
+                      <label key={unit.key} className={`px-3 py-2 flex items-start gap-3 text-sm ${canEdit ? 'cursor-pointer hover:bg-gray-50' : ''} ${unit.group ? 'border-l-4 border-l-amber-300' : ''}`}>
+                        <input type="checkbox" className="mt-1 shrink-0" disabled={!canEdit || busy} checked={checked} onChange={() => toggleUnit(unit)} />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          {unit.group > 0 && <p className="text-[11px] font-semibold text-amber-700">{t('page_return_mgmt.merged_shipment', { id: unit.group, count: unit.orders.length })}</p>}
+                          {unit.orders.map((c) => (
+                            <div key={c.id}>
+                              <p className="font-semibold text-gray-800">{c.order_no} <StatusPill status={c.status} /></p>
+                              <p className="text-xs text-gray-500 truncate">{c.customer_name} · {c.pickup_chain_name} {c.pickup_store_name} · {t('page_return_mgmt.items_count', { count: c.item_qty })}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </label>
+                    )
+                  })}
                 </div>
+                {canEdit && (
+                  <button disabled={busy || selected.length === 0} onClick={choose} className="mt-2 text-xs font-semibold px-3 py-1.5 rounded-lg bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50">
+                    {t('page_return_mgmt.choose_apply', { count: selected.length })}
+                  </button>
+                )}
               </div>
             )}
 
@@ -185,8 +219,12 @@ export default function ReturnReviewModal({ id, onClose, onChanged }) {
             {error && <p className="text-xs text-red-600 mt-2">{error === true ? t('page_return_mgmt.error_load') : error}</p>}
 
             <div className="flex items-center justify-between mt-5 pt-4 border-t border-gray-100">
-              {order ? (
+              {orders.length === 1 ? (
                 <Link to={`/orders/${order.id}`} className="text-sm font-semibold text-brand-600 hover:underline">↗ {t('page_return_mgmt.view_order')}</Link>
+              ) : orders.length > 1 ? (
+                <div className="flex flex-wrap gap-x-3 gap-y-1">
+                  {orders.map((o) => <Link key={o.id} to={`/orders/${o.id}`} className="text-sm font-semibold text-brand-600 hover:underline">↗ {o.order_no}</Link>)}
+                </div>
               ) : <span />}
               <div className="flex gap-2">
                 <button onClick={onClose} className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-700 hover:bg-gray-50">{t('page_return_mgmt.close')}</button>

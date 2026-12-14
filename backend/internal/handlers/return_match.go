@@ -136,5 +136,5 @@ func compareReturn(order []orderLine, lines []returnLine) (rows []compareRow, al
 
 // shippedForReturn: only an order that has left the warehouse can be marked Returned by the import.
 func shippedForReturn(status string) bool {
-	return status == "shipped" || status == "delivered" || status == "return"
+	return status == "shipped" || status == "arrived" || status == "delivered" || status == "return"
 }

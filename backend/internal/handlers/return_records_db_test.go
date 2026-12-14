@@ -204,3 +204,139 @@ func TestReturnImportAgainstDatabase(t *testing.T) {
 		t.Fatalf("exceptions list: %d %s", w.Code, w.Body)
 	}
 }
+
+// A parcel that holds the items of two orders merged into one shipment, while a third order shares the phone number: the
+// merged orders are offered together, several orders can be chosen, and choosing one merged order takes its sibling along.
+func TestReturnMergedShipmentChoice(t *testing.T) {
+	db := liveTestDB(t)
+	ctx := context.Background()
+	sfx := fmt.Sprint(time.Now().UnixNano())
+	var user, chain, prod, cust, variant int
+	db.QueryRow(ctx, `INSERT INTO pickup_chains (name) VALUES ('RM-'||$1) RETURNING id`, sfx).Scan(&chain)
+	db.QueryRow(ctx, `INSERT INTO products (name) VALUES ('RM product') RETURNING id`).Scan(&prod)
+	db.QueryRow(ctx, `SELECT id FROM users LIMIT 1`).Scan(&user)
+	db.QueryRow(ctx, `INSERT INTO product_variants (product_id, sku, price) VALUES ($1,$2,100) RETURNING id`, prod, "RM1-RED-"+sfx).Scan(&variant)
+	phone := "0955" + sfx[len(sfx)-6:]
+	db.QueryRow(ctx, `INSERT INTO customers (name, phone) VALUES ('RM cust', $1) RETURNING id`, phone).Scan(&cust)
+	order := func(no string) int {
+		var id int
+		if err := db.QueryRow(ctx, `INSERT INTO orders (order_no, customer_id, pickup_chain_id, status) VALUES ($1,$2,$3,'delivered') RETURNING id`, no, cust, chain).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		db.Exec(ctx, `INSERT INTO order_items (order_id, variant_id, qty, price_at_order) VALUES ($1,$2,1,100)`, id, variant)
+		return id
+	}
+	a, b, c := order("RM-A-"+sfx), order("RM-B-"+sfx), order("RM-C-"+sfx)
+	var group int
+	db.QueryRow(ctx, `INSERT INTO order_shipment_groups (shipping_fee_order_id, created_by) VALUES ($1,$2) RETURNING id`, a, user).Scan(&group)
+	db.Exec(ctx, `INSERT INTO order_shipment_group_members (group_id, order_id) VALUES ($1,$2),($1,$3)`, group, a, b)
+
+	h := &ReturnRecordHandler{DB: db}
+	call := func(handler http.HandlerFunc, method string, id int, body any) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		json.NewEncoder(&buf).Encode(body)
+		r := httptest.NewRequest(method, "/x", &buf)
+		r = r.WithContext(context.WithValue(r.Context(), appmw.ClaimsKey, &auth.Claims{UserID: user, Name: "Tester", Role: "super_user"}))
+		rc := chi.NewRouteContext()
+		rc.URLParams.Add("id", fmt.Sprint(id))
+		r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rc))
+		w := httptest.NewRecorder()
+		handler(w, r)
+		return w
+	}
+	retNo := "RET-RM-" + sfx
+	// the SKU is written without dashes, like the 3PL does; it is normalised before it is compared with RM1-RED-<sfx>
+	rows := []returnImportRow{{ReturnNo: retNo, Phone: phone, Name: "x", SKU: "RM1RED" + sfx, ProductName: "n", Expected: 2, Received: 2, CreatedAt: "2026-12-06 10:00:00"}}
+	if w := call(h.Import, "POST", 0, returnImportRequest{Rows: rows}); w.Code != 200 {
+		t.Fatalf("import: %d %s", w.Code, w.Body)
+	}
+	var id int
+	db.QueryRow(ctx, `SELECT id FROM return_records WHERE return_no=$1`, retNo).Scan(&id)
+	view := func() (v returnRecordView) {
+		w := call(h.Get, "GET", id, nil)
+		if w.Code != 200 {
+			t.Fatalf("get: %d %s", w.Code, w.Body)
+		}
+		json.Unmarshal(w.Body.Bytes(), &v)
+		return
+	}
+	v := view()
+	if v.Status != "exception" || len(v.Orders) != 0 || len(v.Candidates) != 3 {
+		t.Fatalf("three orders match the phone, a person chooses: %+v", v)
+	}
+	grouped := 0
+	for _, cd := range v.Candidates {
+		if cd.GroupID == group {
+			grouped++
+		}
+	}
+	if grouped != 2 {
+		t.Fatalf("the merged shipment must be listed whole, with its group id: %+v", v.Candidates)
+	}
+	ids := func(v returnRecordView) (out []int) {
+		for _, o := range v.Orders {
+			out = append(out, o.ID)
+		}
+		return
+	}
+	same := func(got []int, want ...int) bool {
+		if len(got) != len(want) {
+			return false
+		}
+		in := map[int]bool{}
+		for _, g := range got {
+			in[g] = true
+		}
+		for _, w := range want {
+			if !in[w] {
+				return false
+			}
+		}
+		return true
+	}
+	// one merged order chosen: its sibling comes along
+	if w := call(h.ChooseOrder, "PATCH", id, map[string]any{"order_ids": []int{a}}); w.Code != 200 {
+		t.Fatalf("choose: %d %s", w.Code, w.Body)
+	}
+	if v = view(); !same(ids(v), a, b) {
+		t.Fatalf("choosing one merged order must link the whole shipment: %v", ids(v))
+	}
+	// the two merged orders hold two units in total, the parcel has two: nothing to report
+	if len(v.Reasons) != 0 {
+		t.Fatalf("a parcel that holds both merged orders matches: %v %s", v.Reasons, v.Comparison)
+	}
+	// choosing the merged shipment and the third order
+	if w := call(h.ChooseOrder, "PATCH", id, map[string]any{"order_ids": []int{a, c}}); w.Code != 200 {
+		t.Fatalf("choose several: %d %s", w.Code, w.Body)
+	}
+	if v = view(); !same(ids(v), a, b, c) {
+		t.Fatalf("several orders can be chosen: %v", ids(v))
+	}
+	// the choice can be changed while the return is pending
+	if w := call(h.ChooseOrder, "PATCH", id, map[string]any{"order_ids": []int{c}}); w.Code != 200 {
+		t.Fatalf("change choice: %d %s", w.Code, w.Body)
+	}
+	if v = view(); !same(ids(v), c) {
+		t.Fatalf("the choice must be replaceable: %v", ids(v))
+	}
+	// an order that is not a candidate is refused
+	var other int
+	db.QueryRow(ctx, `INSERT INTO orders (order_no, customer_id, pickup_chain_id, status) VALUES ($1,$2,$3,'delivered') RETURNING id`, "RM-X-"+sfx, cust, chain).Scan(&other)
+	if w := call(h.ChooseOrder, "PATCH", id, map[string]any{"order_ids": []int{other}}); w.Code != http.StatusBadRequest {
+		t.Fatalf("a non-candidate must be refused: %d", w.Code)
+	}
+	if w := call(h.ChooseOrder, "PATCH", id, map[string]any{"order_ids": []int{}}); w.Code != http.StatusBadRequest {
+		t.Fatalf("an empty choice must be refused: %d", w.Code)
+	}
+	// resolve with the merged shipment: both orders become Returned, the third is untouched
+	if w := call(h.ChooseOrder, "PATCH", id, map[string]any{"order_ids": []int{b}}); w.Code != 200 {
+		t.Fatalf("choose: %d", w.Code)
+	}
+	if w := call(h.Resolve, "POST", id, map[string]string{"note": "both orders in one parcel"}); w.Code != 200 {
+		t.Fatalf("resolve: %d %s", w.Code, w.Body)
+	}
+	status := func(o int) (s string) { db.QueryRow(ctx, `SELECT status FROM orders WHERE id=$1`, o).Scan(&s); return }
+	if status(a) != "return" || status(b) != "return" || status(c) != "delivered" {
+		t.Fatalf("statuses: %s %s %s", status(a), status(b), status(c))
+	}
+}
