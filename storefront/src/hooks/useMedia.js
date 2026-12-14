@@ -12,5 +12,10 @@ export function useMedia(query) {
   }, [query])
   return match
 }
-// Desktop layout (≥1024): top navigation, wider grids. Below that: the 390px mobile design.
-export const useDesktop = () => useMedia('(min-width: 1024px)')
+// The website is mobile only (client request, 99% of customers shop on a phone): wide screens get the same
+// 560px mobile layout, centred. Set to false to bring the desktop layout (≥1024: top navigation, wider grids) back.
+const MOBILE_ONLY = true
+export const useDesktop = () => {
+  const wide = useMedia('(min-width: 1024px)')
+  return !MOBILE_ONLY && wide
+}
