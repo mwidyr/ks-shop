@@ -312,7 +312,9 @@ func (h *SiteHandler) Robots(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("User-agent: *\nDisallow: /\n"))
 		return
 	}
-	_, _ = fmt.Fprintf(w, "User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: %s/sitemap.xml\n", publicBaseURL(r))
+	// The storefront is a SPA: Googlebot renders it and needs the public data endpoints and the theme CSS the page loads,
+	// otherwise the homepage renders as an error. Longest match wins, so these Allow lines beat Disallow: /api/.
+	_, _ = fmt.Fprintf(w, "User-agent: *\nAllow: /\nAllow: /api/public/\nAllow: /api/theme/\nDisallow: /api/\nSitemap: %s/sitemap.xml\n", publicBaseURL(r))
 }
 
 func publicBaseURL(r *http.Request) string {

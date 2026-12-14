@@ -27,6 +27,8 @@ func TestSiteNoIndexSwitch(t *testing.T) {
 	t.Setenv("SITE_NOINDEX", "")
 	if got := get(); !strings.Contains(got, "Allow: /") || !strings.Contains(got, "https://ralulu.com/sitemap.xml") {
 		t.Fatalf("launched robots.txt must allow crawling and point to the sitemap: %q", got)
+	} else if !strings.Contains(got, "Allow: /api/public/\n") || !strings.Contains(got, "Allow: /api/theme/\n") {
+		t.Fatalf("Googlebot renders the SPA, so the public API and theme CSS must stay crawlable: %q", got)
 	}
 }
 
