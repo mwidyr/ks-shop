@@ -1,0 +1,31 @@
+import { useEffect } from 'react'
+import { useStore } from '../lib/store'
+import { useMember } from '../lib/member'
+
+const SCRIPT_ID = 'salewisely-sdk'
+const SDK = 'https://file.salewisely.com/sdk/release/salewisely-bundled.js'
+
+// Salewisely live chat. The SDK reads window._salewiselyUser when it loads, so the signed-in member
+// (name, e-mail, phone) is set first and the script is added after the account has been checked.
+// A guest chats anonymously. Returns null: the widget draws its own button.
+export default function ChatWidget() {
+  const { settings } = useStore()
+  const member = useMember()
+  const appId = (settings?.salewisely_app_id || '').trim()
+  const ready = member?.ready !== false
+  const me = member?.me
+
+  useEffect(() => {
+    if (!appId || !ready || document.getElementById(SCRIPT_ID)) return
+    if (me?.id) {
+      const phone = me.phone ? `0${String(me.phone).replace(/^(886|0)/, '')}` : ''
+      window._salewiselyUser = { userId: String(me.id), userName: me.name || '', email: me.email || '', phone, language: document.documentElement.lang || undefined }
+    }
+    const s = document.createElement('script')
+    s.id = SCRIPT_ID
+    s.async = true
+    s.src = `${SDK}?appId=${encodeURIComponent(appId)}`
+    document.body.appendChild(s)
+  }, [appId, ready, me])
+  return null
+}

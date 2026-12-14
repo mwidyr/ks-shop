@@ -11,6 +11,7 @@ import { greetingText } from '../lib/wa'
 import { asBtn } from './ui'
 import BottomNav from './BottomNav'
 import CsFab from './CsFab'
+import ChatWidget from './ChatWidget'
 import LangBar from './LangBar'
 import Toast from './Toast'
 import { QuickAddProvider } from './QuickAdd'
@@ -151,7 +152,7 @@ export default function Layout() {
   useEffect(() => { window.scrollTo(0, 0) }, [pathname])
   // the floating free-shipping bar (Home, cart not empty) lifts the CS button above it (artboard: bottom 150 vs 108)
   const { count } = useCart()
-  const { threshold } = useStore()
+  const { threshold, settings } = useStore()
   const showBar = !desktop && pathname === '/' && count > 0 && threshold > 0
 
   return (
@@ -174,7 +175,7 @@ export default function Layout() {
         </div>
         {!desktop && !hideNav && <BottomNav />}
         {showBar && <FreeShipBar />}
-        {!noFab && <CsFab bottom={desktop ? 40 : showBar ? 150 : fab ? fab.bottom : hideNav ? 92 : 108} oneLine={!desktop && fab?.oneLine} tip={/^\/checkout\/success/.test(pathname) ? t('co.fab_tip_order') : /^\/checkout/.test(pathname) ? t('co.fab_tip') : ''} />}
+        {settings.salewisely_app_id ? <ChatWidget /> : !noFab && <CsFab bottom={desktop ? 40 : showBar ? 150 : fab ? fab.bottom : hideNav ? 92 : 108} oneLine={!desktop && fab?.oneLine} tip={/^\/checkout\/success/.test(pathname) ? t('co.fab_tip_order') : /^\/checkout/.test(pathname) ? t('co.fab_tip') : ''} />}
         <Toast />
       </div>
     </QuickAddProvider>

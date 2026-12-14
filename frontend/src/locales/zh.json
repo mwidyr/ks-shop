@@ -2693,6 +2693,8 @@
       "wa_link": "連結預覽",
       "line": "LINE 官方帳號 ID",
       "line_hint": "結帳後「使用 LINE 繼續」按鈕使用。例如：@ohlalashop888。留空 = @ohlalashop888。",
+      "sw": "Salewisely Plugin ID",
+      "sw_hint": "線上客服小工具（Salewisely）。填入外掛的 Plugin ID，將取代浮動客服按鈕。留空 = 使用原本的客服按鈕。",
       "hours": "客服時間",
       "hours_note": "時間下方備註",
       "yt": "YouTube 連結",

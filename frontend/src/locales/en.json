@@ -2693,6 +2693,8 @@
       "wa_link": "Link preview",
       "line": "LINE Official Account ID",
       "line_hint": "Used by the \"Continue with LINE\" button after checkout. Example: @ohlalashop888. Empty = @ohlalashop888.",
+      "sw": "Salewisely Plugin ID",
+      "sw_hint": "Live chat widget (Salewisely). Paste the Plugin ID of the plugin; it replaces the floating CS button. Empty = the classic CS button.",
       "hours": "CS hours",
       "hours_note": "Note under the hours",
       "yt": "YouTube URL",

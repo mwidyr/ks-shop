@@ -34,6 +34,11 @@ export default function WebsiteSettingsCard() {
         <input value={f.line_id || ''} onChange={(e) => set('line_id', e.target.value)} className={inputCls} placeholder="@ohlalashop888" />
         <p className="text-xs text-gray-500 mt-1">{s('line_hint')}</p>
       </div>
+      <div>
+        <label className="text-sm font-medium text-gray-700">{s('sw')}</label>
+        <input value={f.salewisely_app_id || ''} onChange={(e) => set('salewisely_app_id', e.target.value)} className={inputCls} />
+        <p className="text-xs text-gray-500 mt-1">{s('sw_hint')}</p>
+      </div>
       <div className="grid sm:grid-cols-2 gap-3">
         <div><label className="text-sm font-medium text-gray-700">{s('hours')}</label><input value={f.cs_hours || ''} onChange={(e) => set('cs_hours', e.target.value)} className={inputCls} /></div>
         <div><label className="text-sm font-medium text-gray-700">{s('hours_note')}</label><input value={f.cs_hours_note || ''} onChange={(e) => set('cs_hours_note', e.target.value)} className={inputCls} /></div>

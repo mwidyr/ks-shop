@@ -432,6 +432,7 @@ func (h *StorefrontHandler) Settings(w http.ResponseWriter, r *http.Request) {
 		"shipping_options":         chains,
 		"whatsapp_number":          waNumber,
 		"line_id":                  site.setting(ctx, "line_id", defaultLineID),
+		"salewisely_app_id":        site.setting(ctx, "salewisely_app_id", ""),
 		"store_tutorial":           site.loadTutorial(r),
 		"cs_hours":                 site.setting(ctx, "cs_hours", ""),
 		"cs_hours_note":            site.setting(ctx, "cs_hours_note", ""),

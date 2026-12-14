@@ -2693,6 +2693,8 @@
       "wa_link": "Pratinjau tautan",
       "line": "ID LINE Official Account",
       "line_hint": "Dipakai tombol \"Lanjutkan dengan LINE\" setelah checkout. Contoh: @ohlalashop888. Kosong = memakai @ohlalashop888.",
+      "sw": "Plugin ID Salewisely",
+      "sw_hint": "Widget live chat (Salewisely). Isi Plugin ID plugin-nya; menggantikan tombol CS mengambang. Kosong = tombol CS lama.",
       "hours": "Jam CS",
       "hours_note": "Catatan di bawah jam",
       "yt": "URL YouTube",
