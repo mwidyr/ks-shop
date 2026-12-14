@@ -3,6 +3,8 @@ import { useSeo } from '../lib/seo'
 import { useStore } from '../lib/store'
 import { greetingText } from '../lib/wa'
 import { csChannels } from '../lib/cs'
+import { chatEnabled } from '../lib/salewisely'
+import ChatButton from '../components/ChatButton'
 
 // CS center: one button per chat app (WhatsApp, LINE ...), each opening the chat with the general greeting filled in.
 export default function Service() {
@@ -25,10 +27,11 @@ export default function Service() {
           </span>
         </div>
         <span style={{ fontSize: 15, lineHeight: 1.6 }}>{t('service.intro')}</span>
+        {chatEnabled(settings) && <ChatButton text={greetingText()} testId="service-salewisely" style={{ minHeight: 54, borderRadius: 27, fontSize: 15, background: 'var(--color-bg)', color: 'var(--color-primary-strong)' }} />}
         {channels.map(({ key, label, color, Icon, url }) => (
           <a key={key} data-testid={`service-${key}`} href={url} target="_blank" rel="noreferrer" style={{ minHeight: 54, borderRadius: 27, background: color, color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, fontSize: 15, fontWeight: 700, textDecoration: 'none' }}><Icon size={22} stroke="#FFFFFF" />{t('cs.open_service', { app: label })}</a>
         ))}
-        {channels.length === 0 && <span role="status" style={{ fontSize: 13 }}>{t('final.no_channel')}</span>}
+        {channels.length === 0 && !chatEnabled(settings) && <span role="status" style={{ fontSize: 13 }}>{t('final.no_channel')}</span>}
       </header>
       <section style={{ margin: '18px 16px 0', padding: 14, borderRadius: 16, background: 'var(--color-primary-soft)', display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, lineHeight: 1.6 }}>
         <b style={{ fontSize: 15 }}>{t('service.hours')}</b>

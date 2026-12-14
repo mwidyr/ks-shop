@@ -58,6 +58,7 @@ export const IconWhatsApp = make(<><path d="M4 20l1.3-4A8 8 0 1 1 8 18.7z" /><pa
 export const IconTicket = make(<><path d="M3 8h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4z" /><path d="M10 8v10" /></>)
 export const IconBook = make(<><path d="M4 5h7a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H4z" /><path d="M20 5h-4a2 2 0 0 0-2 2" /></>)
 export const IconHeadphones = make(<><path d="M4 13a8 8 0 0 1 16 0" /><path d="M4 13v3a2 2 0 0 0 2 2h2v-5H4M20 13v3a2 2 0 0 1-2 2h-2v-5h4" /></>, { sw: 2 })
+export const IconCopy = make(<><rect x="8" y="8" width="12" height="12" rx="2.5" /><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8" /></>, { sw: 1.9 })
 export const IconChat = make(<path d="M4 5h16v11H9l-5 4z" />, { sw: 2 })
 export const IconSort = make(<path d="M4 6h16M7 12h10M10 18h4" />, { sw: 2 })
 export const IconStore = make(<><path d="M4 10l1.5-5h13L20 10" /><path d="M5 10v9h14v-9" /><path d="M4 10h16" /><path d="M10 19v-5h4v5" /></>)

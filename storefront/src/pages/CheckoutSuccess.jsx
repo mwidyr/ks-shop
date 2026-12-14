@@ -4,6 +4,8 @@ import { useSeo } from '../lib/seo'
 import { useStore } from '../lib/store'
 import { orderConfirmedText } from '../lib/wa'
 import { csChannels } from '../lib/cs'
+import { chatEnabled } from '../lib/salewisely'
+import ChatButton from '../components/ChatButton'
 import { IconAlert } from '../components/Icons'
 
 const btn = (bg) => ({ minHeight: 56, borderRadius: 16, background: bg, color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, fontSize: 16, fontWeight: 700, textDecoration: 'none' })
@@ -33,10 +35,11 @@ export default function CheckoutSuccess() {
       <p style={{ margin: 0, fontSize: 15, lineHeight: 1.7 }}>{t('final.received')}</p>
       <p style={{ margin: 0, fontSize: 15, lineHeight: 1.7, color: 'var(--color-text-2)' }}>{t('final.text')}</p>
       <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 12, marginTop: 8 }}>
+        {chatEnabled(settings) && <ChatButton text={text} testId="final-salewisely" style={{ ...btn('var(--color-primary)'), border: 'none', fontFamily: 'inherit', cursor: 'pointer', width: '100%' }} />}
         {channels.map(({ key, color, Icon, label, url }) => (
           <a key={key} data-testid={`final-${key === 'whatsapp' ? 'wa' : key}`} href={url} target="_blank" rel="noreferrer" style={btn(color)}><Icon size={24} stroke="#FFFFFF" />{t(key === 'whatsapp' ? 'final.wa' : key === 'line' ? 'final.line' : 'cs.open_in', { app: label })}</a>
         ))}
-        {channels.length === 0 && <span role="status" style={{ fontSize: 13, color: 'var(--color-warning)' }}>{t('final.no_channel')}</span>}
+        {channels.length === 0 && !chatEnabled(settings) && <span role="status" style={{ fontSize: 13, color: 'var(--color-warning)' }}>{t('final.no_channel')}</span>}
       </div>
       <span style={{ fontSize: 13, color: 'var(--color-text-2)', marginTop: 4 }}>{t('final.pending')}</span>
       <div style={{ marginTop: 16, fontSize: 13, color: 'var(--color-text-2)' }}>

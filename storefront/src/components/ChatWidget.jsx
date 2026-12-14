@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useStore } from '../lib/store'
 import { useMember } from '../lib/member'
+import { chatUser } from '../lib/salewisely'
 
 const SCRIPT_ID = 'salewisely-sdk'
 const SDK = 'https://file.salewisely.com/sdk/release/salewisely-bundled.js'
@@ -16,11 +17,11 @@ export default function ChatWidget() {
   const me = member?.me
 
   useEffect(() => {
-    if (!appId || !ready || document.getElementById(SCRIPT_ID)) return
-    if (me?.id) {
-      const phone = me.phone ? `0${String(me.phone).replace(/^(886|0)/, '')}` : ''
-      window._salewiselyUser = { userId: String(me.id), userName: me.name || '', email: me.email || '', phone, language: document.documentElement.lang || undefined }
-    }
+    if (!appId || !ready) return
+    const user = chatUser(me)
+    // already loaded (the visitor signed in after the page opened): hand the identity to the running SDK
+    if (document.getElementById(SCRIPT_ID)) { if (user) window.SaleWiselySDK?.setLoginInfo?.(user); return }
+    if (user) window._salewiselyUser = user
     const s = document.createElement('script')
     s.id = SCRIPT_ID
     s.async = true

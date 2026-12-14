@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useState } from 'react'
 import { useStore } from './store'
 import { lineUrl, waUrl } from './wa'
+import { chatEnabled } from './salewisely'
 import { IconLine, IconWhatsApp } from '../components/Icons'
 import CsSheet from '../components/CsSheet'
 
@@ -26,14 +27,14 @@ export function CsProvider({ children }) {
   const [sheet, setSheet] = useState(null) // { text }
   const openCs = useCallback((text) => {
     const list = csChannels(settings, text)
-    if (list.length === 1) { window.open(list[0].url, '_blank', 'noopener'); return }
+    if (list.length === 1 && !chatEnabled(settings)) { window.open(list[0].url, '_blank', 'noopener'); return }
     setSheet({ text })
   }, [settings])
   const value = useMemo(() => ({ openCs, channels: (text) => csChannels(settings, text) }), [openCs, settings])
   return (
     <CsContext.Provider value={value}>
       {children}
-      <CsSheet open={Boolean(sheet)} text={sheet?.text || ''} channels={sheet ? csChannels(settings, sheet.text) : []} onClose={() => setSheet(null)} />
+      <CsSheet open={Boolean(sheet)} text={sheet?.text || ''} channels={sheet ? csChannels(settings, sheet.text) : []} chat={chatEnabled(settings)} onClose={() => setSheet(null)} />
     </CsContext.Provider>
   )
 }
