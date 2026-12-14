@@ -23,10 +23,18 @@ func actualFrom3PL() bool {
 	return true
 }
 
+type keepActualKey struct{}
+
+// keepActualStock marks a request whose stock movements must never move Actual Stock, whatever ACTUAL_STOCK_FROM_3PL says
+// (the movements are still written). The order status import uses it: Actual only changes through the 3PL inventory import.
+func keepActualStock(ctx context.Context) context.Context {
+	return context.WithValue(ctx, keepActualKey{}, true)
+}
+
 // adjustActualTx applies a movement-driven change to Actual Stock, or does nothing when the 3PL
-// import owns Actual.
+// import owns Actual (or the request asked to keep it, see keepActualStock).
 func adjustActualTx(ctx context.Context, tx pgx.Tx, variantID, delta int) error {
-	if actualFrom3PL() {
+	if actualFrom3PL() || ctx.Value(keepActualKey{}) != nil {
 		return nil
 	}
 	_, err := tx.Exec(ctx, `UPDATE stock_buckets SET available_stock = available_stock + $1 WHERE variant_id=$2`, delta, variantID)

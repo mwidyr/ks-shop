@@ -277,6 +277,50 @@ export function parseFamilyMartUnclaimed({ XLSX, wb }) {
   return { records, ignored }
 }
 
+// ---- order status files (Order Status Update) -----------------------------------------------------------------------------
+// One export per platform with every order and its latest status; the backend maps the status text and applies it.
+//   7-ELEVEN  sheet 訂單匯入: 商品備註 (our order no.), 訂單編號 (platform no.), 配送單編號 (shipping no.), 狀態
+//   FamilyMart: 商品名稱 (our order no.), 訂單編號 (platform no.), 寄件編號 (shipping no.), 訂單狀態
+// 7-ELEVEN writes the time under the status ("已送達\n(12/11 15:17)\n"); only the status word is kept.
+const statusWord = (v) => text(v).split(/[\n(（]/)[0].trim()
+
+function locate711Status(XLSX, wb) {
+  return locate(XLSX, wb, ['商品備註', '訂單編號', '配送單編號', '狀態'], [ORDER_SHEET])
+}
+function locateFamilyMartStatus(XLSX, wb) {
+  return locate(XLSX, wb, ['商品名稱', '訂單編號', '寄件編號', '訂單狀態'])
+}
+
+// 'cvs_711' | 'cvs_familymart' | null
+export function detectOrderStatus({ XLSX, wb }) {
+  if (locate711Status(XLSX, wb)) return 'cvs_711'
+  if (locateFamilyMartStatus(XLSX, wb)) return 'cvs_familymart'
+  return null
+}
+
+export function parseOrderStatus({ XLSX, wb }, provider) {
+  const is711 = provider === 'cvs_711'
+  const found = is711 ? locate711Status(XLSX, wb) : locateFamilyMartStatus(XLSX, wb)
+  if (!found) return null
+  const cols = is711
+    ? { order: '商品備註', platform: '訂單編號', shipping: '配送單編號', status: '狀態' }
+    : { order: '商品名稱', platform: '訂單編號', shipping: '寄件編號', status: '訂單狀態' }
+  const records = []
+  for (let i = found.headerIndex + 1; i < found.rows.length; i++) {
+    const r = found.rows[i]
+    const rec = {
+      row: i + 1,
+      order_no: text(r[found.col[clean(cols.order)]]),
+      platform_order_no: text(r[found.col[clean(cols.platform)]]),
+      shipping_no: text(r[found.col[clean(cols.shipping)]]),
+      status_text: statusWord(r[found.col[clean(cols.status)]]),
+    }
+    if (!rec.order_no && !rec.platform_order_no && !rec.shipping_no) continue
+    records.push(rec)
+  }
+  return records
+}
+
 // Detects which of the known files a workbook is. Returns the import kind or null.
 // (A completion report has the same columns as the platform's normal export, so it is never auto-detected:
 // it is only read when the "completed orders" upload box asks for it - see readImportFile.)
@@ -314,7 +358,7 @@ export function parseKind(parsed, kind) {
   }
 }
 
-// Reads a file for the expected kind. Returns { kind, records, fileHash, fileName } (delivery files also { provider }) or throws:
+// Reads a file for the expected kind. Returns { kind, records, fileHash, fileName } (delivery and order status files also { provider }) or throws:
 //   AdapterNotConfigured - the format of this kind is not defined yet;
 //   Error('unrecognised_file') / Error('wrong_file:<detected>') - the file is not the expected one.
 export async function readImportFile(file, expectedKind) {
@@ -335,6 +379,13 @@ export async function readImportFile(file, expectedKind) {
     const res = parse711Exception(parsed, kind)
     if (!res.records.length) throw new Error(kind === '711_unclaimed' ? 'no_unclaimed_rows' : 'empty_file')
     return { kind, records: res.records, ignored: res.ignored, fileHash: await sha256Hex(file), fileName: file.name }
+  }
+  if (expectedKind === 'order_status') {
+    const provider = detectOrderStatus(parsed)
+    if (!provider) throw new Error('unrecognised_file')
+    const records = parseOrderStatus(parsed, provider)
+    if (!records || records.length === 0) throw new Error('empty_file')
+    return { kind: 'order_status', provider, records, fileHash: await sha256Hex(file), fileName: file.name }
   }
   if (expectedKind === 'delivery') {
     const provider = detectDelivery(parsed)

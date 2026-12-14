@@ -59,7 +59,7 @@ func loadBatchSummaries(ctx context.Context, db queryer, where string, args ...a
 		       COUNT(*) FILTER (WHERE sbo.create_result = 'created' AND COALESCE(o.tracking_number,'') = ''
 		                        AND o.status IN ('processing','ready_to_ship')),
 		       COUNT(*) FILTER (WHERE sbo.create_result IS NULL AND o.status = 'processing'),
-		       MIN(o.created_at) FILTER (WHERE o.status IN ('pending','processing','ready_to_ship','shipped')),
+		       MIN(o.created_at) FILTER (WHERE o.status IN ('pending','processing','ready_to_ship','shipped','arrived')),
 		       EXISTS (SELECT 1 FROM shipping_import_log l WHERE l.batch_id = b.id
 		               AND l.kind IN ('711_validation','711_export','fm_result','hct_result'))
 		FROM shipping_batches b
@@ -677,7 +677,7 @@ func (h *ShippingWorkbenchHandler) RecordExport(w http.ResponseWriter, r *http.R
 		case "3pl_reship":
 			ok = m.reissued && (m.status == "ready_to_ship" || m.status == "shipped")
 		default:
-			ok = m.status == "ready_to_ship" || m.status == "shipped" || m.status == "delivered" ||
+			ok = m.status == "ready_to_ship" || m.status == "shipped" || m.status == "arrived" || m.status == "delivered" ||
 				(direct3PL && (m.status == "pending" || m.status == "processing"))
 		}
 		if !ok {

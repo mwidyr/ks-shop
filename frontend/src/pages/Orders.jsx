@@ -20,6 +20,7 @@ const statusTabs = [
   { key: 'processing', value: 'processing', labelKey: 'page_orders.tab_processing', countKeys: ['processing'] },
   { key: 'ready_to_ship', value: 'ready_to_ship', labelKey: 'status.ready_to_ship', countKeys: ['ready_to_ship'] },
   { key: 'shipped', value: 'shipped', labelKey: 'status.shipped', countKeys: ['shipped'] },
+  { key: 'arrived', value: 'arrived', labelKey: 'status.arrived', countKeys: ['arrived'] },
   { key: 'delivered', value: 'delivered', labelKey: 'status.delivered', countKeys: ['delivered'] },
   { key: 'cancelled', value: 'cancelled,return', labelKey: 'page_orders.tab_cancelled_merged', countKeys: ['cancelled', 'return'] },
 ]

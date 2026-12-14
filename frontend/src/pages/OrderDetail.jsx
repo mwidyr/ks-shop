@@ -46,16 +46,18 @@ const transitions = {
   pending: ['cancelled'],
   processing: ['cancelled'],
   ready_to_ship: ['shipped', 'cancelled'],
-  shipped: ['delivered', 'return'],
+  shipped: ['arrived', 'delivered', 'return'],
+  arrived: ['delivered', 'return'],
   delivered: ['return'],
 }
-const manualShipTargets = ['shipped', 'delivered']
+const manualShipTargets = ['shipped', 'arrived', 'delivered']
 
 const todoByStatus = {
   pending: ['todo_waiting_picking'],
   processing: ['todo_picking_in_progress'],
   ready_to_ship: ['todo_pickup_done', 'todo_waiting_shipment'],
   shipped: ['todo_in_transit'],
+  arrived: ['todo_waiting_pickup'],
   delivered: ['todo_order_done'],
   cancelled: ['todo_order_cancelled'],
   return: ['todo_order_returned'],
@@ -615,7 +617,7 @@ export default function OrderDetail() {
         <div className="bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-xl p-3 mb-4 flex items-center justify-between gap-3 flex-wrap">
           <span>{t('page_order_detail.shipment_group_banner', { groupId: order.shipment_group_id, orderNos: order.shipment_group_order_nos.join(', ') })}</span>
           <span className="text-xs font-semibold">{t('page_merge_edit.managed_from_group')}</span>
-          {(canEditShipped || !(locked || ['processing', 'shipped', 'delivered', 'return'].includes(order.status))) && <button onClick={handleUnmerge} className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-amber-300 hover:bg-amber-100">
+          {(canEditShipped || !(locked || ['processing', 'shipped', 'arrived', 'delivered', 'return'].includes(order.status))) && <button onClick={handleUnmerge} className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-amber-300 hover:bg-amber-100">
             {t('page_order_detail.unmerge_button')}
           </button>}
         </div>

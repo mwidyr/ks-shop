@@ -3,6 +3,7 @@ export const statusColors = {
   processing: 'bg-purple-100 text-purple-700',
   ready_to_ship: 'bg-teal-100 text-teal-700',
   shipped: 'bg-cyan-100 text-cyan-700',
+  arrived: 'bg-sky-100 text-sky-700',
   delivered: 'bg-green-100 text-green-700',
   cancelled: 'bg-red-100 text-red-700',
   return: 'bg-orange-100 text-orange-700',
@@ -10,7 +11,7 @@ export const statusColors = {
 
 export const statusLabels = {
   pending: 'Pending', processing: 'Processing', ready_to_ship: 'Ready to Ship',
-  shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled', return: 'Return',
+  shipped: 'Shipped', arrived: 'Arrived', delivered: 'Delivered', cancelled: 'Cancelled', return: 'Return',
 }
 
 // Pages built before i18n was introduced still import statusLabels/statusColors directly

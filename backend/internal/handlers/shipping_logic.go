@@ -26,6 +26,7 @@ type batchCounts struct {
 	Processing int `json:"processing"`
 	Ready      int `json:"ready_to_ship"`
 	Shipped    int `json:"shipped"`
+	Arrived    int `json:"arrived"` // at the pickup store, waiting for the customer
 	Completed  int `json:"completed"`
 	Cancelled  int `json:"cancelled"`
 	Returned   int `json:"returned"`
@@ -42,6 +43,8 @@ func (c *batchCounts) add(status string) {
 		c.Ready++
 	case "shipped":
 		c.Shipped++
+	case "arrived":
+		c.Arrived++
 	case "delivered":
 		c.Completed++
 	case "cancelled":
@@ -52,7 +55,7 @@ func (c *batchCounts) add(status string) {
 }
 
 // Unresolved is every order that has not reached a final status (completed / cancelled / returned).
-func (c batchCounts) Unresolved() int { return c.New + c.Processing + c.Ready + c.Shipped }
+func (c batchCounts) Unresolved() int { return c.New + c.Processing + c.Ready + c.Shipped + c.Arrived }
 
 // Stage is the earliest unresolved stage: an order still missing its platform match holds the whole
 // batch at Pending Order Matching, then waiting for the 3PL, then waiting for final delivery.
@@ -62,7 +65,7 @@ func (c batchCounts) Stage() string {
 		return stagePendingMatching
 	case c.Ready > 0:
 		return stageAwaiting3PL
-	case c.Shipped > 0:
+	case c.Shipped+c.Arrived > 0:
 		return stageShippedAwaiting
 	}
 	return stageClosed
@@ -86,6 +89,7 @@ type importRecord struct {
 	ShippingNo      string `json:"shipping_no"`       // 7-11 配送單編號 G... / FamilyMart 寄件編號
 	ResultText      string `json:"result_text"`       // 7-11 網頁匯入檢核結果說明
 	Status          string `json:"status"`            // delivery files: completed | returned | cancelled
+	StatusText      string `json:"status_text"`       // order status files: the platform's own status text (7-11 狀態 / FamilyMart 訂單狀態)
 }
 
 var successRe = regexp.MustCompile(`檢核通過`)
@@ -130,6 +134,7 @@ var importKindProvider = map[string]string{
 	"hct_result":     "courier",
 	"3pl_shipment":   "",
 	"delivery":       "",
+	"order_status":   "", // the provider comes from the file (7-ELEVEN or FamilyMart)
 	"711_expired":    "cvs_711",
 	"711_unclaimed":  "cvs_711",
 	"fm_unclaimed":   "cvs_familymart",
@@ -251,4 +256,8 @@ func mergeIdentifier(current, incoming string) (result string, changed, conflict
 }
 
 // statusRank orders the forward path; imports may only move an order forward.
-var statusRank = map[string]int{"pending": 0, "processing": 1, "ready_to_ship": 2, "shipped": 3, "delivered": 4}
+var statusRank = map[string]int{"pending": 0, "processing": 1, "ready_to_ship": 2, "shipped": 3, "arrived": 4, "delivered": 5}
+
+// statusChain is the forward path in order; a status import walks it one step at a time so every step keeps its side effects
+// (cost reservation, shipment booking, points).
+var statusChain = []string{"pending", "processing", "ready_to_ship", "shipped", "arrived", "delivered"}

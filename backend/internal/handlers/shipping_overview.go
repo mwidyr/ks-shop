@@ -123,7 +123,7 @@ func (h *ShippingWorkbenchHandler) loadOverview(r *http.Request, p string, win d
 	err = h.DB.QueryRow(r.Context(), `
 		SELECT COUNT(*) FILTER (WHERE o.status = 'processing'),
 		       COUNT(*) FILTER (WHERE o.status = 'ready_to_ship'),
-		       COUNT(*) FILTER (WHERE o.status = 'shipped')
+		       COUNT(*) FILTER (WHERE o.status IN ('shipped','arrived'))
 		FROM shipping_batch_orders sbo
 		JOIN shipping_batches b ON b.id = sbo.batch_id
 		JOIN orders o ON o.id = sbo.order_id

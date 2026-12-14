@@ -60,6 +60,7 @@ export function ProgressChips({ counts }) {
     ['processing', counts.processing, 'bg-purple-100 text-purple-700'],
     ['ready_to_ship', counts.ready_to_ship, 'bg-teal-100 text-teal-700'],
     ['shipped', counts.shipped, 'bg-blue-100 text-blue-700'],
+    ['arrived', counts.arrived, 'bg-sky-100 text-sky-700'],
     ['completed', counts.completed, 'bg-green-100 text-green-700'],
     ['cancelled', counts.cancelled, 'bg-red-100 text-red-700'],
     ['returned', counts.returned, 'bg-orange-100 text-orange-700'],

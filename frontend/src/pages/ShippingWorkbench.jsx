@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../context/AuthContext'
 import { getExpired, getIssues, getOverview, getSettings, listBatches, resolveIssue, saveSettings, searchShipping } from '../api/shippingWorkbench'
-import CrossBatchImportModal from '../components/shipping/CrossBatchImportModal'
+import OrderStatusUpdateModal from '../components/shipping/OrderStatusUpdateModal'
 import TemplatesCard from '../components/shipping/TemplatesCard'
 import { BatchStatusPill, PROVIDERS, PROVIDER_KEYS, ProgressChips, StagePill, batchPath, elapsed, ghostBtn, primaryBtn } from '../components/shipping/shared'
 import StatusPill from '../components/StatusPill'
@@ -145,7 +145,7 @@ export default function ShippingWorkbench() {
         <h1 className="text-xl font-bold text-gray-800">{t('page_shipping_wb.title')}</h1>
         <div className="flex gap-2">
           {user?.role === 'super_user' && <button onClick={() => setSettingsOpen(true)} className={ghostBtn}>⚙ {t('page_shipping_wb.alert_settings')}</button>}
-          {canEdit && <button onClick={() => setImportOpen(true)} className={primaryBtn}>{t('page_shipping_wb.cross_batch_import')}</button>}
+          {canEdit && <button onClick={() => setImportOpen(true)} className={primaryBtn}>{t('page_shipping_wb.osu_title')}</button>}
         </div>
       </div>
 
@@ -281,7 +281,7 @@ export default function ShippingWorkbench() {
 
       <TemplatesCard canEdit={canEdit} />
 
-      {importOpen && <CrossBatchImportModal onClose={() => setImportOpen(false)} onDone={loadAll} />}
+      {importOpen && <OrderStatusUpdateModal onClose={() => setImportOpen(false)} onDone={loadAll} />}
       {settingsOpen && <SettingsModal onClose={(changed) => { setSettingsOpen(false); if (changed) loadAll() }} />}
     </div>
   )

@@ -35,6 +35,15 @@ type importSummary struct {
 	Returned    int      `json:"returned,omitempty"`
 	Blacklisted int      `json:"blacklisted,omitempty"`
 	Notes       []string `json:"notes,omitempty"` // e.g. the customers that were blacklisted
+	// order status files (Order Status Update): Total = every row, Updated = orders whose status changed, Skipped = unchanged rows
+	Matched     int `json:"matched,omitempty"`       // rows that matched an order
+	ReadyToShip int `json:"ready_to_ship,omitempty"` // orders newly moved to Ready to Ship
+	Shipped     int `json:"shipped,omitempty"`
+	Arrived     int `json:"arrived,omitempty"`
+	Completed   int `json:"completed,omitempty"`
+	Cancelled   int `json:"cancelled,omitempty"` // orders sent back to New (cancelled / expired label)
+	Stale       int `json:"stale,omitempty"`     // rows of a previous shipping label, ignored
+	Ignored     int `json:"ignored,omitempty"`   // rows with a status that is not handled
 }
 
 // importApplier applies normalised import records inside one transaction. Every rule is
@@ -230,6 +239,9 @@ func (a *importApplier) advance(ids []int, from, to, reason string) (moved bool,
 func (a *importApplier) record(rec importRecord) error {
 	if exceptionKinds[a.req.Kind] {
 		return a.recordException(rec)
+	}
+	if a.req.Kind == "order_status" {
+		return a.recordStatus(rec)
 	}
 	a.sum.Total++
 	m := a.idx.match(rec)
@@ -489,6 +501,9 @@ func (h *ShippingWorkbenchHandler) Import(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	if req.Kind == "order_status" {
+		ctx = keepActualStock(ctx)
+	}
 	a := &importApplier{ctx: ctx, tx: tx, userID: claims.UserID, req: req, importID: importID, provider: provider,
 		state: map[int]*candidateOrder{}, members: map[string][]int{}}
 	a.sum.Repeat = repeat

@@ -157,7 +157,7 @@ func (a *importApplier) returnUnclaimed(ids []int, rec importRecord) (bool, erro
 		switch c.Status {
 		case "return":
 			continue // already returned: a repeated import changes nothing
-		case "shipped", "delivered":
+		case "shipped", "arrived", "delivered":
 		default:
 			a.issue(rec, "exception_status", id, map[string]any{"status": c.Status})
 			continue

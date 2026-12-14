@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	appmw "ordermgmt/internal/middleware"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 )
 
 type removeOrdersRequest struct {
@@ -141,46 +143,14 @@ func (h *ShippingWorkbenchHandler) RemoveOrdersFromBatch(w http.ResponseWriter, 
 			if tx.QueryRow(ctx, `SELECT batch_id FROM shipping_batch_orders WHERE order_id=$1`, gid).Scan(&memberBatch) != nil {
 				continue // not in a batch (any more)
 			}
-			note := "removed from batch " + batchNo + " (manual, no stock or cost change)"
-			if status[gid] == "shipped" {
-				if _, err := tx.Exec(ctx, `
-					UPDATE stock_movements SET event_type='shipment_voided', note = COALESCE(note,'') || ' [voided: removed from batch ' || $2 || ']'
-					WHERE order_id=$1 AND event_type='shipment_deducted'`, gid, batchNo); err != nil {
-					respondError(w, http.StatusInternalServerError, "failed to void the shipment")
-					return
-				}
+			wasShipped, err := releaseToNewOrder(ctx, tx, gid, status[gid], batchNo, &claims.UserID, "removed from batch "+batchNo+" (manual, no stock or cost change)", batchNo+" - manual removal")
+			if err != nil {
+				respondError(w, http.StatusInternalServerError, "failed to remove order from batch: "+err.Error())
+				return
+			}
+			if wasShipped {
 				voided++
-			} else if err := releaseOrderCostTx(ctx, tx, gid); err != nil {
-				respondError(w, http.StatusInternalServerError, "failed to release order cost")
-				return
 			}
-			if status[gid] != "pending" {
-				if _, err := tx.Exec(ctx, `UPDATE orders SET status='pending' WHERE id=$1`, gid); err != nil {
-					respondError(w, http.StatusInternalServerError, "failed to update order")
-					return
-				}
-				if _, err := tx.Exec(ctx, `INSERT INTO order_status_log (order_id, status_from, status_to, changed_by, reason) VALUES ($1,$2,'pending',$3,$4)`,
-					gid, status[gid], &claims.UserID, note); err != nil {
-					respondError(w, http.StatusInternalServerError, "failed to log status")
-					return
-				}
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO shipping_batch_removals (batch_id, order_id, removed_by, last_error)
-				SELECT batch_id, order_id, $2, last_error FROM shipping_batch_orders WHERE order_id=$1`, gid, &claims.UserID); err != nil {
-				respondError(w, http.StatusInternalServerError, "failed to record removal")
-				return
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM shipping_batch_orders WHERE order_id=$1`, gid); err != nil {
-				respondError(w, http.StatusInternalServerError, "failed to remove order from batch")
-				return
-			}
-			if _, err := tx.Exec(ctx, `
-				UPDATE orders SET exported_at=NULL, platform_order_no=NULL, tracking_number=NULL, expired_platform_no=NULL, expired_shipping_no=NULL,
-				       label_expired_at=NULL, label_reissued_at=NULL, updated_at=now() WHERE id=$1`, gid); err != nil {
-				respondError(w, http.StatusInternalServerError, "failed to update order")
-				return
-			}
-			logActivity(ctx, tx, "order", gid, "removed_from_batch", &claims.UserID, batchNo+" - manual removal")
 			removed++
 		}
 	}
@@ -192,4 +162,48 @@ func (h *ShippingWorkbenchHandler) RemoveOrdersFromBatch(w http.ResponseWriter, 
 	invalidateShippingCache()
 	invalidateOrderCaches()
 	respondJSON(w, http.StatusOK, map[string]any{"removed": removed, "shipments_voided": voided, "skipped": skipped})
+}
+
+// releaseToNewOrder takes one order out of its batch and puts it back to New (pending): the shipping identifiers are
+// cleared, the batch membership goes (kept in shipping_batch_removals) and, depending on how far the order got,
+//   - New / Processing / Ready to Ship: its reserved FIFO cost goes back to the layers;
+//   - Shipped: the shipment is voided (shipment_deducted becomes shipment_voided, kept for the audit trail) so the order
+//     counts as unshipped again; its final cost stays booked once.
+//
+// Stock buckets are never changed. The order row must already be locked. Used by Remove from batch and by the order
+// status import (a cancelled / expired platform label).
+func releaseToNewOrder(ctx context.Context, tx pgx.Tx, orderID int, status, batchNo string, userID *int, statusNote, activityNote string) (voided bool, err error) {
+	if status == "shipped" {
+		if _, err = tx.Exec(ctx, `
+			UPDATE stock_movements SET event_type='shipment_voided', note = COALESCE(note,'') || ' [voided: removed from batch ' || $2 || ']'
+			WHERE order_id=$1 AND event_type='shipment_deducted'`, orderID, batchNo); err != nil {
+			return false, err
+		}
+		voided = true
+	} else if err = releaseOrderCostTx(ctx, tx, orderID); err != nil {
+		return false, err
+	}
+	if status != "pending" {
+		if _, err = tx.Exec(ctx, `UPDATE orders SET status='pending' WHERE id=$1`, orderID); err != nil {
+			return voided, err
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO order_status_log (order_id, status_from, status_to, changed_by, reason) VALUES ($1,$2,'pending',$3,$4)`,
+			orderID, status, userID, statusNote); err != nil {
+			return voided, err
+		}
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO shipping_batch_removals (batch_id, order_id, removed_by, last_error)
+		SELECT batch_id, order_id, $2, last_error FROM shipping_batch_orders WHERE order_id=$1`, orderID, userID); err != nil {
+		return voided, err
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM shipping_batch_orders WHERE order_id=$1`, orderID); err != nil {
+		return voided, err
+	}
+	if _, err = tx.Exec(ctx, `
+		UPDATE orders SET exported_at=NULL, platform_order_no=NULL, tracking_number=NULL, expired_platform_no=NULL, expired_shipping_no=NULL,
+		       label_expired_at=NULL, label_reissued_at=NULL, updated_at=now() WHERE id=$1`, orderID); err != nil {
+		return voided, err
+	}
+	logActivity(ctx, tx, "order", orderID, "removed_from_batch", userID, activityNote)
+	return voided, nil
 }

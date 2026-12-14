@@ -97,7 +97,7 @@ func groupHasLockedMember(ctx context.Context, q rowQuerier, groupID int) bool {
 	var locked bool
 	if err := q.QueryRow(ctx, `
 		SELECT EXISTS(SELECT 1 FROM order_shipment_group_members gm JOIN orders o ON o.id = gm.order_id
-		              WHERE gm.group_id = $1 AND (o.exported_at IS NOT NULL OR o.status IN ('processing','shipped','delivered','return')
+		              WHERE gm.group_id = $1 AND (o.exported_at IS NOT NULL OR o.status IN ('processing','shipped','arrived','delivered','return')
 		                    OR EXISTS (SELECT 1 FROM shipping_batch_orders sbo WHERE sbo.order_id = o.id)))`, groupID).Scan(&locked); err != nil {
 		return false
 	}

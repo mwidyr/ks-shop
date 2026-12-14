@@ -42,12 +42,13 @@ var validTransitions = map[string][]string{
 	"pending":       {"cancelled"},
 	"processing":    {"cancelled"},
 	"ready_to_ship": {"shipped", "cancelled"},
-	"shipped":       {"delivered", "return"},
+	"shipped":       {"arrived", "delivered", "return"},
+	"arrived":       {"delivered", "return"},
 	"delivered":     {"return"},
 }
 
 // manualShipTargets can only be set by hand by warehouse/super_user.
-var manualShipTargets = map[string]bool{"shipped": true, "delivered": true}
+var manualShipTargets = map[string]bool{"shipped": true, "arrived": true, "delivered": true}
 
 type orderListItem struct {
 	ID              int    `json:"id"`
