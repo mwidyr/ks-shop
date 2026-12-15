@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -214,5 +215,69 @@ func TestEmployeeInputResignDateRules(t *testing.T) {
 	in = ok(employeeInput{Status: "resigned", ResignDate: &d, JoinDate: &join})
 	if in.clean() == nil {
 		t.Error("resignation before joining must be rejected")
+	}
+}
+
+// One Host belongs to one working employee: a second one would appear twice in Bonus Ranking and be paid the same bonus twice.
+func TestEmployeeHostLinkedToOneWorkingEmployee(t *testing.T) {
+	db := liveTestDB(t)
+	ctx := context.Background()
+	h := &EmployeeHandler{DB: db}
+	r := chi.NewRouter()
+	r.Post("/employee/employees", h.Create)
+	r.Put("/employee/employees/{id}", h.Update)
+	r.Post("/employee/employees/import", h.Import)
+	call := func(method, path string, body any) (*httptest.ResponseRecorder, map[string]any) {
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		req = req.WithContext(context.WithValue(req.Context(), appmw.ClaimsKey, &auth.Claims{UserID: 1, Name: "Tester", Role: "super_user"}))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec, out
+	}
+	var loc, pos, hostLoc, hostA, hostB int
+	db.QueryRow(ctx, `SELECT id FROM employee_locations WHERE is_default`).Scan(&loc)
+	db.QueryRow(ctx, `SELECT id FROM employee_positions WHERE name='Host'`).Scan(&pos)
+	db.QueryRow(ctx, `INSERT INTO host_locations (name) VALUES ('T-HostLink-'||extract(epoch from now())::text) RETURNING id`).Scan(&hostLoc)
+	db.QueryRow(ctx, `INSERT INTO hosts (name, platform, location_id) VALUES ('T-HostLink-A','tiktok',$1) RETURNING id`, hostLoc).Scan(&hostA)
+	db.QueryRow(ctx, `INSERT INTO hosts (name, platform, location_id) VALUES ('T-HostLink-B','tiktok',$1) RETURNING id`, hostLoc).Scan(&hostB)
+	t.Cleanup(func() {
+		db.Exec(ctx, `DELETE FROM employees WHERE host_id IN ($1,$2)`, hostA, hostB)
+		db.Exec(ctx, `DELETE FROM hosts WHERE id IN ($1,$2)`, hostA, hostB)
+		db.Exec(ctx, `DELETE FROM host_locations WHERE id=$1`, hostLoc)
+	})
+	emp := func(nick string, host int, status string) map[string]any {
+		m := map[string]any{"full_name": nick + " Test", "nickname": nick, "position_id": pos, "location_id": loc, "host_id": host, "status": status}
+		if status == "resigned" {
+			m["resign_date"] = "2026-12-14"
+		}
+		return m
+	}
+
+	rec, first := call("POST", "/employee/employees", emp("HlA1", hostA, "full_time"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("first employee on a free Host: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec, _ = call("POST", "/employee/employees", emp("HlA2", hostA, "probationary")); rec.Code != http.StatusConflict {
+		t.Fatalf("a second working employee on the same Host must be refused, got %d", rec.Code)
+	}
+	if rec, _ = call("POST", "/employee/employees", emp("HlOld", hostA, "resigned")); rec.Code != http.StatusCreated {
+		t.Fatalf("a resigned employee keeps the Host link as history: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec, _ = call("POST", "/employee/employees", emp("HlB1", hostB, "full_time")); rec.Code != http.StatusCreated {
+		t.Fatalf("another Host is free: %d", rec.Code)
+	}
+	id := int(first["id"].(float64))
+	if rec, _ = call("PUT", "/employee/employees/"+strconv.Itoa(id), emp("HlA1x", hostA, "full_time")); rec.Code != http.StatusOK {
+		t.Fatalf("editing an employee that keeps its Host must work: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec, _ = call("PUT", "/employee/employees/"+strconv.Itoa(id), emp("HlA1x", hostB, "full_time")); rec.Code != http.StatusConflict {
+		t.Fatalf("moving onto a Host that is taken must be refused, got %d", rec.Code)
+	}
+	rec, body := call("POST", "/employee/employees/import", map[string]any{"rows": []map[string]any{{"full_name": "Imp Test", "nickname": "HlImp", "position": "Host", "location": "", "host": "T-HostLink-A", "status": "full_time", "location_id": loc}}})
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("import onto a taken Host must be refused, got %d %v", rec.Code, body)
 	}
 }

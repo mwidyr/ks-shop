@@ -344,6 +344,26 @@ func (in *employeeInput) clean() error {
 	return nil
 }
 
+// hostConflict: one Host belongs to one working employee. Bonus Ranking and Payroll read the Host's sales for every
+// employee linked to it, so a second working employee on the same Host shows up twice and is paid the same bonus twice.
+// Returns the message to show when `hostID` is already linked to another working employee ("" = free to use).
+// selfID is the employee being saved (0 for a new one). Resigned / Fired employees keep their old Host link as history.
+func hostConflict(ctx context.Context, q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, hostID *int, status string, selfID int) string {
+	if hostID == nil || !activeEmployeeStatus(status) {
+		return ""
+	}
+	var code, nick, host string
+	err := q.QueryRow(ctx, `
+		SELECT e.emp_code, e.nickname, h.name FROM employees e JOIN hosts h ON h.id = e.host_id
+		WHERE e.host_id = $1 AND e.id <> $2 AND e.status IN ('full_time','probationary') ORDER BY e.id LIMIT 1`, *hostID, selfID).Scan(&code, &nick, &host)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("Host %s is already linked to %s (%s). Link a different Host, or set that employee to Resigned first.", host, nick, code)
+}
+
 const employeeWriteCols = `full_name=$1, nickname=$2, mbti=$3, birthday=$4::date, position_id=$5, location_id=$6, host_id=$7, whatsapp=$8, status=$9, join_date=$10::date, resign_date=$11::date`
 
 // employeeInactive: the statuses that need a Resignation Date.
@@ -361,6 +381,10 @@ func (h *EmployeeHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	if !canSeeSensitiveEmployee(appmw.GetClaims(r).Role) {
 		in.NIK, in.Address, in.BankHolder, in.BankName, in.BankAccount, in.EmergencyName, in.EmergencyNumber = "", "", "", "", "", "", ""
+	}
+	if msg := hostConflict(r.Context(), h.DB, in.HostID, in.Status, 0); msg != "" {
+		respondError(w, http.StatusConflict, msg)
+		return
 	}
 	var id int
 	var code string
@@ -387,6 +411,17 @@ func (h *EmployeeHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if err := in.clean(); err != nil {
 		respondError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	// an employee who already has this Host and is already working is not blocked for unrelated edits (older data)
+	var curHost *int
+	var curStatus string
+	_ = h.DB.QueryRow(r.Context(), `SELECT host_id, status FROM employees WHERE id=$1`, id).Scan(&curHost, &curStatus)
+	unchanged := curHost != nil && in.HostID != nil && *curHost == *in.HostID && activeEmployeeStatus(curStatus)
+	if !unchanged {
+		if msg := hostConflict(r.Context(), h.DB, in.HostID, in.Status, id); msg != "" {
+			respondError(w, http.StatusConflict, msg)
+			return
+		}
 	}
 	var ct int64
 	if canSeeSensitiveEmployee(appmw.GetClaims(r).Role) {
@@ -519,6 +554,17 @@ func (h *EmployeeHandler) Import(w http.ResponseWriter, r *http.Request) {
 				errs = append(errs, importError{line, "unknown Employee ID " + code})
 				continue
 			}
+		}
+		unchanged := false
+		if id != 0 { // re-importing an export must not fail on data that was already shared before this check existed
+			var curHost *int
+			var curStatus string
+			_ = tx.QueryRow(ctx, `SELECT host_id, status FROM employees WHERE id=$1`, id).Scan(&curHost, &curStatus)
+			unchanged = curHost != nil && in.HostID != nil && *curHost == *in.HostID && activeEmployeeStatus(curStatus)
+		}
+		if msg := hostConflict(ctx, tx, in.HostID, in.Status, id); msg != "" && !unchanged {
+			errs = append(errs, importError{line, msg})
+			continue
 		}
 		if id != 0 {
 			q := `UPDATE employees SET ` + employeeWriteCols + `, updated_at=now() WHERE id=$12`
