@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { getReceiving, saveReceiving, confirmReceiving, getReceivingExport, markReceivingExported } from '../api/receiving'
 import { cardClasses } from '../components/Table'
 import { useCanEdit } from '../context/AccessContext'
+import { useMasterData } from '../context/MasterDataContext'
 import { resolveUrl } from '../utils/image'
 import { RECEIVING_STATUS_STYLE } from './Receiving'
 
@@ -18,6 +19,7 @@ const signed = (d) => (d > 0 ? `+${d}` : String(d))
 
 function PurchaseSection({ sec, twId, canEdit, onChanged, onPreview, onExport, canSeeProcurement }) {
   const { t } = useTranslation()
+  const { translateColor } = useMasterData()
   const confirmed = !!sec.confirmed_at
   const [qty, setQty] = useState(() => Object.fromEntries(sec.lines.map((l) => [l.purchase_item_id, l.received_qty ?? ''])))
   const [note, setNote] = useState(sec.note || '')
@@ -100,11 +102,11 @@ function PurchaseSection({ sec, twId, canEdit, onChanged, onPreview, onExport, c
                 <tr key={l.purchase_item_id} className="border-t border-gray-100 align-middle">
                   <td className="py-2 pr-2"><Thumb url={l.image_url} onPreview={onPreview} /></td>
                   <td className="pr-2">
-                    <p className="font-semibold text-brand-700">{l.product_code || l.sku}</p>
-                    {l.supplier_code && <p className="text-xs text-gray-500">{t('page_receiving.supplier_code', { defaultValue: 'Supplier Code' })}: {l.supplier_code}</p>}
+                    <p className="font-semibold text-brand-700">{l.sku || l.product_code}</p>
+                    {l.supplier_code && <p className="text-xs text-gray-500">{t('page_receiving.supplier_code', { defaultValue: 'Vendor Item Code' })}: {l.supplier_code}</p>}
                   </td>
                   <td className="pr-2 text-gray-800">{l.product_name}</td>
-                  <td className="pr-2 text-gray-600">{[l.color, l.size].filter(Boolean).join(' / ')}</td>
+                  <td className="pr-2 text-gray-600">{[translateColor(l.color), l.size].filter(Boolean).join(' / ')}</td>
                   <td className="pr-2 text-right tabular-nums">{l.ordered_qty}</td>
                   <td className="pr-2 text-right tabular-nums text-gray-500">{l.previous_qty}</td>
                   <td className="pr-2 text-right">

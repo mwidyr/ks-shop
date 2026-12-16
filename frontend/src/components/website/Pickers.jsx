@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { listProducts } from '../../api/products'
+import { useMasterData } from '../../context/MasterDataContext'
 
 let cache = null
 // All products once per page load (the pickers filter on the client).
@@ -49,6 +50,7 @@ export function ProductSearch({ onPick, placeholder }) {
 // Product + variant picker for outfit items: picks a product, then a variant of it (onPick(variant, product)).
 export function VariantPicker({ onPick }) {
   const { t } = useTranslation()
+  const { translateColor } = useMasterData()
   const [product, setProduct] = useState(null)
   if (!product) return <ProductSearch onPick={setProduct} placeholder={t('page_website.hosts.pick_product')} />
   return (
@@ -56,7 +58,7 @@ export function VariantPicker({ onPick }) {
       <span className="text-sm font-medium truncate">{product.name}</span>
       <select defaultValue="" onChange={(e) => { const v = product.variants.find((x) => String(x.id) === e.target.value); if (v) { onPick(v, product); setProduct(null) } }} className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm">
         <option value="">{t('page_website.hosts.pick_variant')}</option>
-        {product.variants.map((v) => <option key={v.id} value={v.id}>{[v.color, v.size].filter(Boolean).join(' / ')}</option>)}
+        {product.variants.map((v) => <option key={v.id} value={v.id}>{[translateColor(v.color), v.size].filter(Boolean).join(' / ')}</option>)}
       </select>
       <button type="button" onClick={() => setProduct(null)} className={btnGhost}>×</button>
     </div>

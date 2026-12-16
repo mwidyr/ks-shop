@@ -189,7 +189,7 @@ func (h *ReceivingHandler) searchPOIDs(ctx context.Context, q string) (map[int]b
 		              LEFT JOIN tw_shipments t ON t.id = cp.tw_shipment_id
 		              WHERE x.purchase_id = p.id AND (cp.cn_number ILIKE $1 OR t.tw_number ILIKE $1))
 		   OR EXISTS (SELECT 1 FROM purchase_items pi JOIN product_variants pv ON pv.id = pi.variant_id JOIN products pr ON pr.id = pv.product_id
-		              WHERE pi.purchase_id = p.id AND (pv.sku ILIKE $1 OR pr.sku ILIKE $1 OR COALESCE(pi.supplier_product_code,'') ILIKE $1))`, likePattern(q))
+		              WHERE pi.purchase_id = p.id AND (pv.sku ILIKE $1 OR pr.sku ILIKE $1 OR COALESCE(pi.supplier_product_code,'') ILIKE $1 OR COALESCE(pr.vendor_sku,'') ILIKE $1))`, likePattern(q))
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +505,7 @@ func (h *ReceivingHandler) Detail(w http.ResponseWriter, r *http.Request) {
 		}
 
 		lineRows, err := h.DB.Query(ctx, `
-			SELECT pi.purchase_id, pi.id, `+productImageSQL+`, COALESCE(pr.sku,''), COALESCE(pi.supplier_product_code,''), pv.sku,
+			SELECT pi.purchase_id, pi.id, `+productImageSQL+`, COALESCE(pr.sku,''), COALESCE(NULLIF(pi.supplier_product_code,''), NULLIF(pr.vendor_sku,''), ''), pv.sku,
 			       `+productNameSQL(r, "pr")+`, COALESCE(pv.color,''), COALESCE(pv.size,''), pi.qty, COALESCE(pi.received_qty,0)
 			FROM purchase_items pi JOIN product_variants pv ON pv.id = pi.variant_id JOIN products pr ON pr.id = pv.product_id
 			WHERE pi.purchase_id = ANY($1) ORDER BY pi.purchase_id, pi.id`, ids)

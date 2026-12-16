@@ -67,9 +67,10 @@ const todoByStatus = {
 // ones into Broken. Done once, only after the items were physically received and checked.
 function ReturnReceivedPanel({ order, onDone }) {
   const { t } = useTranslation()
+  const { translateColor } = useMasterData()
   const [lines, setLines] = useState(() => {
     const byVariant = {}
-    order.items.forEach((it) => { byVariant[it.variant_id] = { variant_id: it.variant_id, label: `${it.product_sku} ${it.color}/${it.size}`, qty: (byVariant[it.variant_id]?.qty || 0) + it.qty } })
+    order.items.forEach((it) => { byVariant[it.variant_id] = { variant_id: it.variant_id, label: `${it.product_sku} ${translateColor(it.color)}/${it.size}`, qty: (byVariant[it.variant_id]?.qty || 0) + it.qty } })
     return Object.values(byVariant).map((l) => ({ ...l, resellable: l.qty, broken: 0 }))
   })
   const [error, setError] = useState('')
