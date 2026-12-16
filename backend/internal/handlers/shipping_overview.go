@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
@@ -15,16 +16,31 @@ type providerOverview struct {
 	Provider      string `json:"provider"`
 	ReadyToExport int    `json:"ready_to_export"`
 	Insufficient  int    `json:"insufficient_stock"`
-	Problem       int    `json:"problem"`
 	// CreatedToday: pending orders created today (Taiwan time); they become batchable tomorrow.
 	CreatedToday int `json:"created_today"`
 	// Held: pending orders not batchable yet because of their keep (hold) date.
 	Held        int `json:"held"`
 	Processing  int `json:"processing"`
 	ReadyToShip int `json:"ready_to_ship"`
-	Shipped     int `json:"shipped"`
+	// Shipped: status shipped. Convenience-store chains show Arrived at Store apart; HCT has no store
+	// arrival, so its Shipped keeps counting any arrived order and its Arrived stays 0 (hidden in the UI).
+	Shipped int `json:"shipped"`
+	Arrived int `json:"arrived"`
 	// Completed: delivered orders of this provider's chain.
 	Completed int `json:"completed"`
+	// CancelledReturned: cancelled or returned orders of this provider's chain; the rate is
+	// CancelledReturned / (Completed + CancelledReturned) in percent, two decimals, 0 when both are 0.
+	CancelledReturned     int     `json:"cancelled_returned"`
+	CancelledReturnedRate float64 `json:"cancelled_returned_rate"`
+}
+
+// cancelledReturnedRate is the share of cancelled/returned orders among the finished ones (completed +
+// cancelled/returned); orders still in progress are left out. Rounded to two decimals.
+func cancelledReturnedRate(completed, cancelled int) float64 {
+	if completed+cancelled == 0 {
+		return 0
+	}
+	return math.Round(float64(cancelled)/float64(completed+cancelled)*10000) / 100
 }
 
 // dateWindow is the optional creation-date filter of the overview (Jakarta calendar days, inclusive).
@@ -102,7 +118,6 @@ func (h *ShippingWorkbenchHandler) loadOverview(r *http.Request, p string, win d
 	}
 	ov.ReadyToExport = countOrders(inWin, catReady)
 	ov.Insufficient = countOrders(inWin, catInsufficient)
-	ov.Problem = countOrders(inWin, catProblem)
 	for _, c := range elig.todayCreated {
 		if win.contains(c.at) {
 			ov.CreatedToday += c.n
@@ -123,17 +138,21 @@ func (h *ShippingWorkbenchHandler) loadOverview(r *http.Request, p string, win d
 	err = h.DB.QueryRow(r.Context(), `
 		SELECT COUNT(*) FILTER (WHERE o.status = 'processing'),
 		       COUNT(*) FILTER (WHERE o.status = 'ready_to_ship'),
-		       COUNT(*) FILTER (WHERE o.status IN ('shipped','arrived'))
+		       COUNT(*) FILTER (WHERE o.status = 'shipped' OR (o.status = 'arrived' AND $1 = 'courier')),
+		       COUNT(*) FILTER (WHERE o.status = 'arrived' AND $1 <> 'courier')
 		FROM shipping_batch_orders sbo
 		JOIN shipping_batches b ON b.id = sbo.batch_id
 		JOIN orders o ON o.id = sbo.order_id
-		WHERE b.provider = $1`+winSQL, append([]any{p}, winArgs...)...).Scan(&ov.Processing, &ov.ReadyToShip, &ov.Shipped)
+		WHERE b.provider = $1`+winSQL, append([]any{p}, winArgs...)...).Scan(&ov.Processing, &ov.ReadyToShip, &ov.Shipped, &ov.Arrived)
 	if err != nil {
 		return ov, err
 	}
 	err = h.DB.QueryRow(r.Context(), `
-		SELECT COUNT(*) FROM orders o JOIN pickup_chains pc ON pc.id = o.pickup_chain_id
-		WHERE o.status = 'delivered' AND pc.chain_type = $1`+winSQL, append([]any{p}, winArgs...)...).Scan(&ov.Completed)
+		SELECT COUNT(*) FILTER (WHERE o.status = 'delivered'),
+		       COUNT(*) FILTER (WHERE o.status IN ('cancelled','return'))
+		FROM orders o JOIN pickup_chains pc ON pc.id = o.pickup_chain_id
+		WHERE pc.chain_type = $1`+winSQL, append([]any{p}, winArgs...)...).Scan(&ov.Completed, &ov.CancelledReturned)
+	ov.CancelledReturnedRate = cancelledReturnedRate(ov.Completed, ov.CancelledReturned)
 	return ov, err
 }
 

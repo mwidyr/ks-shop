@@ -45,6 +45,10 @@ function lastMonthRange() {
   return { from: iso(first), to: iso(last) }
 }
 
+export function allTimeRange() {
+  return { from: '1970-01-01', to: isoDate(new Date()), allTime: true }
+}
+
 const periodPresets = [
   { key: 'today', labelKey: 'shared.date_today', range: () => daysAgoRange(0) },
   { key: 'yesterday', labelKey: 'shared.date_yesterday', range: () => singleDayRange(1) },
@@ -55,7 +59,7 @@ const periodPresets = [
   { key: 'last_week', labelKey: 'page_performance_dashboard.period_last_week', range: lastWeekRange },
   { key: 'this_month', labelKey: 'page_performance_dashboard.period_this_month', range: thisMonthRange },
   { key: 'last_month', labelKey: 'page_performance_dashboard.period_last_month', range: lastMonthRange },
-  { key: 'all', labelKey: 'page_performance_comparison.date_all_time', allTime: true, range: () => ({ from: '1970-01-01', to: isoDate(new Date()), allTime: true }) },
+  { key: 'all', labelKey: 'page_performance_comparison.date_all_time', allTime: true, range: allTimeRange },
   { key: 'custom', labelKey: 'shared.date_custom' },
 ]
 

@@ -50,7 +50,7 @@ func TestAdjustments190And191AgainstDatabase(t *testing.T) {
 	all := overview("")
 	past := overview("?date_from=1990-01-01&date_to=1990-01-02")
 	for p, o := range past {
-		if o.ReadyToExport+o.Insufficient+o.Problem+o.CreatedToday+o.Held+o.Processing+o.ReadyToShip+o.Shipped+o.Completed != 0 {
+		if o.ReadyToExport+o.Insufficient+o.CreatedToday+o.Held+o.Processing+o.ReadyToShip+o.Shipped+o.Arrived+o.Completed+o.CancelledReturned != 0 {
 			t.Fatalf("%s: a range before any order must count nothing, got %+v", p, o)
 		}
 	}
@@ -64,6 +64,23 @@ func TestAdjustments190And191AgainstDatabase(t *testing.T) {
 	}
 	if sum != delivered {
 		t.Fatalf("completed over all time = %d, want %d delivered orders", sum, delivered)
+	}
+	var cancelled int
+	if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM orders o JOIN pickup_chains pc ON pc.id = o.pickup_chain_id WHERE o.status IN ('cancelled','return') AND pc.chain_type IN ('cvs_711','cvs_familymart','courier')`).Scan(&cancelled); err != nil {
+		t.Fatal(err)
+	}
+	sum = 0
+	for p, o := range all {
+		sum += o.CancelledReturned
+		if want := cancelledReturnedRate(o.Completed, o.CancelledReturned); o.CancelledReturnedRate != want {
+			t.Fatalf("%s: rate %v, want %v", p, o.CancelledReturnedRate, want)
+		}
+	}
+	if sum != cancelled {
+		t.Fatalf("cancelled/returned over all time = %d, want %d", sum, cancelled)
+	}
+	if all["courier"].Arrived != 0 {
+		t.Fatalf("courier has no Arrived at Store, got %d", all["courier"].Arrived)
 	}
 
 	// Upload History: a session with recorded LIVE data shows up, and the host filter narrows it.

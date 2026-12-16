@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import PeriodPicker, { useSharedRange } from '../components/PeriodPicker'
+import PeriodPicker, { allTimeRange } from '../components/PeriodPicker'
 import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../context/AuthContext'
@@ -8,19 +8,8 @@ import OrderStatusUpdateModal from '../components/shipping/OrderStatusUpdateModa
 import TemplatesCard from '../components/shipping/TemplatesCard'
 import { BatchStatusPill, PROVIDERS, PROVIDER_KEYS, ProgressChips, StagePill, batchPath, elapsed, ghostBtn, primaryBtn } from '../components/shipping/shared'
 import StatusPill from '../components/StatusPill'
+import { FIGURES, figureValue } from '../utils/shipping/overviewFigures'
 import { useCanEdit } from '../context/AccessContext'
-
-const FIGURES = [
-  ['ready_to_export', 'fig_ready_to_export'],
-  ['insufficient_stock', 'fig_insufficient'],
-  ['problem', 'fig_problem'],
-  ['created_today', 'fig_created_today'],
-  ['held', 'fig_held'],
-  ['processing', 'fig_processing'],
-  ['ready_to_ship', 'fig_ready_to_ship'],
-  ['shipped', 'fig_shipped'],
-  ['completed', 'fig_completed'],
-]
 
 function SettingsModal({ onClose }) {
   const { t } = useTranslation()
@@ -118,7 +107,8 @@ export default function ShippingWorkbench() {
   const [expired, setExpired] = useState([])
   const [importOpen, setImportOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [range, setRange] = useSharedRange()
+  // Always opens on All Time (by order creation date); the choice is not remembered between visits.
+  const [range, setRange] = useState(allTimeRange)
 
   // Each part loads on its own: "Show more" only re-asks for the issues, not the overview and batches.
   const loadIssues = useCallback(() => getIssues({ limit: issueLimit }).then(setIssues), [issueLimit])
@@ -152,7 +142,7 @@ export default function ShippingWorkbench() {
       <GlobalSearch />
 
       <div className="bg-white rounded-2xl shadow-sm p-4">
-        <PeriodPicker shared allowAllTime value={range} onChange={setRange} />
+        <PeriodPicker allowAllTime defaultPreset="all" value={range} onChange={setRange} />
       </div>
 
       <div className="grid md:grid-cols-3 gap-4">
@@ -162,11 +152,11 @@ export default function ShippingWorkbench() {
             <div key={key} className="bg-white rounded-2xl shadow-sm p-4 flex flex-col">
               <h2 className="text-base font-bold text-gray-800">{t(`page_shipping_wb.${PROVIDERS[key].nameKey}`)}</h2>
               <dl className="mt-4 space-y-2 flex-1">
-                {FIGURES.map(([field, label]) => (
-                  <div key={field} className="flex items-center justify-between text-sm">
-                    <dt className="text-gray-500">{t(`page_shipping_wb.${label}`)}</dt>
+                {FIGURES.filter((fig) => !(fig.storeOnly && key === 'courier')).map((fig) => (
+                  <div key={fig.field} className="flex items-center justify-between text-sm">
+                    <dt className="text-gray-500">{t(`page_shipping_wb.${fig.label}`)}</dt>
                     {/* out-of-stock orders use the same red as QTY in the Performance Dashboard */}
-                    <dd className="font-bold text-gray-800" style={field === 'insufficient_stock' ? { color: 'var(--qty-color)' } : undefined}>{ov[field] ?? '-'}</dd>
+                    <dd className="font-bold text-gray-800" style={fig.field === 'insufficient_stock' ? { color: 'var(--qty-color)' } : undefined}>{figureValue(ov, fig)}</dd>
                   </div>
                 ))}
               </dl>
