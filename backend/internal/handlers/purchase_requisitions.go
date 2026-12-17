@@ -440,6 +440,40 @@ func resolveRequisitionSupplier(ctx context.Context, db *pgxpool.Pool, variantID
 	return 0, false
 }
 
+// sourceMismatchMessage says why a product that does have linked suppliers still cannot go into a requisition
+// with a Supplier Source: each linked supplier is either not Active or belongs to another Source. With no linked
+// supplier at all it keeps the original wording.
+func sourceMismatchMessage(ctx context.Context, db *pgxpool.Pool, variantID int, source string) string {
+	rows, err := db.Query(ctx, `
+		SELECT s.name, s.status, COALESCE(s.source, '')
+		FROM variant_suppliers vs JOIN suppliers s ON s.id = vs.supplier_id
+		WHERE vs.variant_id = $1 AND vs.is_active ORDER BY vs.is_preferred DESC, vs.id`, variantID)
+	if err != nil {
+		return "this product has no active supplier from this requisition's Source (" + source + ")"
+	}
+	defer rows.Close()
+	var reasons []string
+	for rows.Next() {
+		var name, status, src string
+		if rows.Scan(&name, &status, &src) != nil {
+			continue
+		}
+		switch {
+		case status != "active":
+			reasons = append(reasons, "supplier "+name+" is not Active")
+		case src != source:
+			if src == "" {
+				src = "none"
+			}
+			reasons = append(reasons, "supplier "+name+" has Source "+src)
+		}
+	}
+	if len(reasons) == 0 {
+		return "this product has no active supplier from this requisition's Source (" + source + ")"
+	}
+	return strings.Join(reasons, "; ") + " - this requisition only takes active suppliers of Source " + source
+}
+
 func sourceOrEmpty(p *string) string {
 	if p == nil {
 		return ""
@@ -504,7 +538,7 @@ func (h *PurchaseRequisitionHandler) AddItem(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		if src := requisitionSource(ctx, h.DB, requisitionID); src != "" {
-			respondError(w, http.StatusUnprocessableEntity, "this product has no active supplier from this requisition's Source ("+src+")")
+			respondError(w, http.StatusUnprocessableEntity, sourceMismatchMessage(ctx, h.DB, req.VariantID, src))
 			return
 		}
 		respondError(w, http.StatusUnprocessableEntity, errMissingSupplier)

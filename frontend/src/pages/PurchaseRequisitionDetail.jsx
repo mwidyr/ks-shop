@@ -521,12 +521,12 @@ export default function PurchaseRequisitionDetail() {
     const other = failed.filter(({ res }) => res.reason?.response?.status !== 422)
     if (noSupplier.length > 0) {
       const seen = new Set()
-      setMissingSupplier(noSupplier.map(({ it }) => it).filter((it) => {
+      setMissingSupplier(noSupplier.filter(({ it }) => {
         const key = it.sku || it.productName
         if (seen.has(key)) return false
         seen.add(key)
         return true
-      }).map((it) => ({ name: it.productName, sku: it.sku })))
+      }).map(({ res, it }) => ({ name: it.productName, sku: it.sku, reason: res.reason?.response?.data?.error })))
     }
     if (other.length > 0) {
       setError(other.map(({ res, it }) => `${it.productName}: ${res.reason?.response?.data?.error || t('page_purchase_requisitions.add_product_failed')}`).join(' / '))
@@ -674,7 +674,7 @@ export default function PurchaseRequisitionDetail() {
           <p className="text-xs text-amber-700 mt-0.5">{t('page_purchase_requisitions.missing_supplier_hint')}</p>
           <ul className="mt-2 space-y-0.5">
             {missingSupplier.map((p) => (
-              <li key={p.sku || p.name} className="text-amber-900">{p.name} <span className="font-mono text-xs text-amber-700">{p.sku}</span></li>
+              <li key={p.sku || p.name} className="text-amber-900">{p.name} <span className="font-mono text-xs text-amber-700">{p.sku}</span>{p.reason && <span className="block text-xs text-amber-700">{p.reason}</span>}</li>
             ))}
           </ul>
         </div>
