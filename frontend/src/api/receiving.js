@@ -6,6 +6,8 @@ export const listReceiving = ({ card, q, from, to } = {}) =>
 export const getReceiving = (id) => client.get(`/receiving/${id}`).then((r) => r.data)
 export const saveReceiving = (twId, purchaseId, payload) => client.post(`/receiving/${twId}/purchases/${purchaseId}/save`, payload).then((r) => r.data)
 export const confirmReceiving = (twId, purchaseId, payload) => client.post(`/receiving/${twId}/purchases/${purchaseId}/confirm`, payload).then((r) => r.data)
+// Superuser: undo a confirmed receiving that has not been exported yet (back to a draft with the typed quantities).
+export const reopenReceiving = (twId, purchaseId) => client.post(`/receiving/${twId}/purchases/${purchaseId}/reopen`).then((r) => r.data)
 // One TW number, or one order of it (purchaseId); both read the same confirmation records.
 export const getReceivingExport = (twId, purchaseId) =>
   client.get(`/receiving/${twId}/export`, { params: purchaseId ? { purchase_id: purchaseId } : {} }).then((r) => r.data)

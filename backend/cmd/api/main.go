@@ -590,6 +590,7 @@ func main() {
 			r.With(edit("receiving")).Post("/receiving/{id}/exported", receivingH.MarkExported)
 			r.With(edit("receiving")).Post("/receiving/{id}/purchases/{purchaseId}/save", receivingH.SaveReceiving)
 			r.With(edit("receiving")).Post("/receiving/{id}/purchases/{purchaseId}/confirm", receivingH.ConfirmReceiving)
+			r.With(edit("receiving"), appmw.RequireRole("super_user")).Post("/receiving/{id}/purchases/{purchaseId}/reopen", receivingH.ReopenReceiving)
 			r.With(edit("receiving")).Post("/receiving/import/cn", receivingH.ImportCN)
 			r.With(edit("receiving")).Post("/receiving/import/tw", receivingH.ImportTW)
 			r.With(edit("purchases")).Post("/purchases/{id}/supplier-reshipment", receivingH.SupplierReshipment)

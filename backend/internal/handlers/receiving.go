@@ -707,6 +707,10 @@ func (h *ReceivingHandler) ConfirmReceiving(w http.ResponseWriter, r *http.Reque
 			respondError(w, http.StatusConflict, m)
 			return
 		}
+		if _, err := tx.Exec(ctx, `UPDATE receiving_confirmation_items SET batch_id=$1 WHERE confirmation_id=$2 AND purchase_item_id=$3`, batchID, confID, l.itemID); err != nil {
+			respondError(w, http.StatusInternalServerError, "failed to record the receipt")
+			return
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE receiving_confirmations SET confirmed_at=now(), confirmed_by=$2 WHERE id=$1`, confID, claims.UserID); err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to confirm the receiving")
@@ -951,4 +955,175 @@ func appendUniqueStr(list []string, v string) []string {
 		}
 	}
 	return append(list, v)
+}
+
+// ReopenReceiving handles POST /receiving/{id}/purchases/{purchaseId}/reopen (super_user): undoes a Confirm that has not been
+// exported to the WMS yet, so the quantities can be typed again (e.g. the 3PL confirmed with only one SKU filled in). It
+// reverses what Confirm recorded - the delivery batch, Incoming, the FIFO cost layer and the order line's received qty - and
+// puts the confirmation back to a draft that keeps the typed quantities (a Completed order is open again). Refused once
+// exported, when the order is Cancelled or was closed with an exception, or when a FIFO layer of the receipt was already
+// used by an order.
+func (h *ReceivingHandler) ReopenReceiving(w http.ResponseWriter, r *http.Request) {
+	twID, pid, ok := receivingIDs(r)
+	if !ok {
+		respondError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	claims := appmw.GetClaims(r)
+	ctx := r.Context()
+	tx, err := h.DB.Begin(ctx)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	defer tx.Rollback(ctx)
+	if msg := reopenReceivingTx(ctx, tx, twID, pid, claims.UserID); msg != "" {
+		syncFailed(w, msg, nil)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		respondError(w, http.StatusInternalServerError, "db commit failed")
+		return
+	}
+	respondJSON(w, http.StatusOK, map[string]string{"status": "reopened"})
+}
+
+// reopenReceivingTx does the work of ReopenReceiving; a non-empty msg is the user-facing refusal (the caller rolls back).
+func reopenReceivingTx(ctx context.Context, tx pgx.Tx, twID, pid, userID int) string {
+	var status string
+	if err := tx.QueryRow(ctx, `SELECT status FROM purchases WHERE id=$1 FOR UPDATE`, pid).Scan(&status); err != nil {
+		return "Procurement Order not found"
+	}
+	if !isOpenPurchaseStatus(status) && status != "received" {
+		return fmt.Sprintf("this Procurement Order is %s - its receiving can no longer be reopened", status)
+	}
+	if status == "received" {
+		// Completed by receiving: fine. Completed by Close Order (a shortage was written off) is not reversible here.
+		var closed int
+		tx.QueryRow(ctx, `SELECT COALESCE(SUM(closed_qty),0) FROM purchase_items WHERE purchase_id=$1`, pid).Scan(&closed)
+		if closed > 0 {
+			return "this Procurement Order was closed with an exception - its receiving can no longer be reopened"
+		}
+	}
+	var confID int
+	var confirmedAt *time.Time
+	var exportedAt *time.Time
+	if err := tx.QueryRow(ctx, `
+		SELECT id, confirmed_at, exported_at FROM receiving_confirmations WHERE purchase_id=$1 AND tw_shipment_id=$2 FOR UPDATE`, pid, twID).
+		Scan(&confID, &confirmedAt, &exportedAt); err != nil {
+		return "no receiving record for this order in this TW shipment"
+	}
+	if confirmedAt == nil {
+		return "this receiving is not confirmed - nothing to reopen"
+	}
+	if exportedAt != nil {
+		return "this receiving was already exported to the WMS and is locked"
+	}
+	type line struct {
+		itemID, itemQty, variantID, qty int
+		batchID                         *int
+		sku                             string
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT i.purchase_item_id, pi.qty, pi.variant_id, i.qty, i.batch_id, pv.sku
+		FROM receiving_confirmation_items i
+		JOIN purchase_items pi ON pi.id = i.purchase_item_id JOIN product_variants pv ON pv.id = pi.variant_id
+		WHERE i.confirmation_id=$1 AND i.qty > 0 ORDER BY i.purchase_item_id`, confID)
+	if err != nil {
+		return "failed to load the receiving"
+	}
+	var lines []line
+	for rows.Next() {
+		var l line
+		if rows.Scan(&l.itemID, &l.itemQty, &l.variantID, &l.qty, &l.batchID, &l.sku) == nil {
+			lines = append(lines, l)
+		}
+	}
+	rows.Close()
+	receivedTo := "available_stock"
+	if actualFrom3PL() {
+		receivedTo = "(received)"
+	}
+	for _, l := range lines {
+		batchID := 0
+		if l.batchID != nil {
+			batchID = *l.batchID
+		} else if err := tx.QueryRow(ctx, `
+			SELECT id FROM purchase_item_batches
+			WHERE purchase_item_id=$1 AND is_received AND received_at=$2 AND received_qty=$3 ORDER BY id DESC LIMIT 1`,
+			l.itemID, *confirmedAt, l.qty).Scan(&batchID); err != nil {
+			return "cannot find the receipt record of " + l.sku + " - it cannot be reopened automatically"
+		}
+		var receivedAt time.Time
+		if err := tx.QueryRow(ctx, `SELECT received_at FROM purchase_item_batches WHERE id=$1 FOR UPDATE`, batchID).Scan(&receivedAt); err != nil {
+			return "cannot find the receipt record of " + l.sku + " - it cannot be reopened automatically"
+		}
+		var layerID int64
+		var qtyIn, qtyRemaining int
+		switch err := tx.QueryRow(ctx, `SELECT id, qty_in, qty_remaining FROM cost_layers WHERE purchase_item_batch_id=$1 FOR UPDATE`, batchID).Scan(&layerID, &qtyIn, &qtyRemaining); {
+		case err == nil:
+			if qtyRemaining < qtyIn {
+				return "units of " + l.sku + " from this receipt were already used by orders (FIFO cost) - it cannot be reopened"
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM cost_layers WHERE id=$1`, layerID); err != nil {
+				return "failed to remove the FIFO cost layer"
+			}
+		case err != pgx.ErrNoRows:
+			return "failed to read the FIFO cost layer"
+		}
+		// Confirm lowered Incoming only by what was still outstanding on the line at that time (see confirmBatchCoreTx).
+		var before int
+		tx.QueryRow(ctx, `
+			SELECT COALESCE(SUM(received_qty),0) FROM purchase_item_batches
+			WHERE purchase_item_id=$1 AND is_received AND id<>$2 AND (received_at < $3 OR (received_at = $3 AND id < $2))`,
+			l.itemID, batchID, receivedAt).Scan(&before)
+		restore := l.qty
+		if remaining := l.itemQty - before; l.qty > remaining {
+			restore = max(remaining, 0)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE stock_buckets SET incoming_stock = incoming_stock + $1 WHERE variant_id=$2`, restore, l.variantID); err != nil {
+			return "failed to restore Incoming stock"
+		}
+		if err := adjustActualTx(ctx, tx, l.variantID, -l.qty); err != nil {
+			return "failed to restore stock"
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM purchase_item_batches WHERE id=$1`, batchID); err != nil {
+			return "failed to remove the receipt record"
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE purchase_items SET received_qty = (SELECT COALESCE(SUM(received_qty),0) FROM purchase_item_batches WHERE purchase_item_id=$1 AND is_received) WHERE id=$1`, l.itemID); err != nil {
+			return "failed to update the received qty"
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO stock_movements (variant_id, bucket_from, bucket_to, qty, event_type, user_id, note)
+			VALUES ($1,$5,'incoming_stock',$2,'purchase_receipt_reopened',$3,$4)`,
+			l.variantID, l.qty, userID, fmt.Sprintf("purchase #%d receiving reopened (TW shipment #%d)", pid, twID), receivedTo); err != nil {
+			return "failed to record the stock movement"
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE receiving_confirmations SET confirmed_at=NULL, confirmed_by=NULL WHERE id=$1`, confID); err != nil {
+		return "failed to reopen the receiving"
+	}
+	var anyReceived bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purchase_items WHERE purchase_id=$1 AND COALESCE(received_qty,0) > 0)`, pid).Scan(&anyReceived); err != nil {
+		return "failed to update the Procurement Order"
+	}
+	// The order goes back to where receiving stood: some goods in, or none (it was Completed or Partially Received).
+	if status == "received" || status == "partially_received" {
+		back := "ordered"
+		if anyReceived {
+			back = "partially_received"
+		}
+		if _, err := tx.Exec(ctx, `UPDATE purchases SET status=$2, received_at=NULL WHERE id=$1`, pid, back); err != nil {
+			return "failed to update the Procurement Order"
+		}
+	}
+	// A Purchase Requisition completed by this order's receiving is open again.
+	if _, err := tx.Exec(ctx, `
+		UPDATE purchase_requisitions pq SET status='order', completed_at=NULL
+		WHERE pq.status='completed' AND pq.id = (SELECT requisition_id FROM purchase_requisition_suppliers WHERE purchase_id=$1 LIMIT 1)`, pid); err != nil {
+		return "failed to update the Purchase Requisition"
+	}
+	logActivity(ctx, tx, "purchase", pid, "receiving_reopened", &userID, fmt.Sprintf("TW shipment #%d", twID))
+	return ""
 }

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { getReceiving, saveReceiving, confirmReceiving, getReceivingExport, markReceivingExported } from '../api/receiving'
+import { getReceiving, saveReceiving, confirmReceiving, reopenReceiving, getReceivingExport, markReceivingExported } from '../api/receiving'
 import { cardClasses } from '../components/Table'
+import { useAuth } from '../context/AuthContext'
 import { useCanEdit } from '../context/AccessContext'
 import { useMasterData } from '../context/MasterDataContext'
 import { resolveUrl } from '../utils/image'
@@ -20,6 +21,7 @@ const signed = (d) => (d > 0 ? `+${d}` : String(d))
 function PurchaseSection({ sec, twId, canEdit, onChanged, onPreview, onExport, canSeeProcurement }) {
   const { t } = useTranslation()
   const { translateColor } = useMasterData()
+  const { user } = useAuth()
   const confirmed = !!sec.confirmed_at
   const [qty, setQty] = useState(() => Object.fromEntries(sec.lines.map((l) => [l.purchase_item_id, l.received_qty ?? ''])))
   const [note, setNote] = useState(sec.note || '')
@@ -37,9 +39,14 @@ function PurchaseSection({ sec, twId, canEdit, onChanged, onPreview, onExport, c
   const typed = sec.lines.some((l) => qty[l.purchase_item_id] !== '')
   const confirmNow = () => {
     const msg = typed
-      ? t('page_receiving.confirm_msg', { defaultValue: 'Confirm receiving of {{n}}? This cannot be changed afterwards.', n: sec.po_number })
+      ? t('page_receiving.confirm_msg', { defaultValue: 'Confirm receiving of {{n}}? After this, only a superuser can reopen it to correct the quantities, until the WMS Excel is exported.', n: sec.po_number })
       : t('page_receiving.confirm_empty_msg', { defaultValue: 'No quantity was entered for {{n}} - confirm that nothing arrived?', n: sec.po_number })
     if (window.confirm(msg)) run(() => confirmReceiving(twId, sec.purchase_id, payload()))
+  }
+  const reopenNow = () => {
+    if (window.confirm(t('page_receiving.reopen_msg', { defaultValue: 'Reopen the receiving of {{n}}? The confirmation is undone (stock, incoming and cost records) and the quantities can be corrected and confirmed again.', n: sec.po_number }))) {
+      run(() => reopenReceiving(twId, sec.purchase_id))
+    }
   }
   const totals = sec.lines.reduce((a, l) => {
     const typedQty = qty[l.purchase_item_id] === '' ? null : Number(qty[l.purchase_item_id])
@@ -150,6 +157,12 @@ function PurchaseSection({ sec, twId, canEdit, onChanged, onPreview, onExport, c
               {t('page_receiving.confirm', { defaultValue: 'Confirm Receiving' })}
             </button>
           </>
+        )}
+        {canEdit && confirmed && !sec.exported_at && user?.role === 'super_user' && (
+          <button disabled={busy} onClick={reopenNow} data-testid="receiving-reopen"
+            className="text-sm font-semibold px-3 py-1.5 rounded-lg border border-amber-500 text-amber-700 hover:bg-amber-50 disabled:opacity-40">
+            {t('page_receiving.reopen', { defaultValue: 'Reopen to correct' })}
+          </button>
         )}
         {canEdit && confirmed && !sec.exported_at && (
           <button disabled={busy} onClick={() => onExport(sec.purchase_id)}
