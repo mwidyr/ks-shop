@@ -36,7 +36,7 @@ function Blocks({ blocks, products, topic, hostName }) {
         }
         else if (b.type === 'image') out.push(
           <figure key={i} style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <img src={sized(img(b.url), 900)} alt={b.alt || ''} loading="lazy" onError={onImgError} style={{ width: '100%', height: 320, borderRadius: 16, objectFit: 'cover', objectPosition: 'center 25%' }} />
+            <img src={sized(img(b.url), 900)} alt={b.alt || ''} loading="lazy" onError={onImgError} style={{ display: 'block', width: '100%', height: 'auto', borderRadius: 16 }} />
             {(b.caption || b.alt) && <figcaption style={{ fontSize: 13, color: 'var(--color-text-2)' }}>{b.caption || b.alt}</figcaption>}
           </figure>)
         else if (b.type === 'product' && byId[b.product_id]) {
