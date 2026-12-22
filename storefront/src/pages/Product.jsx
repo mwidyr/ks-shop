@@ -287,7 +287,7 @@ export default function Product() {
   const gal = (
     <div>
       <div style={{ position: 'relative', height: desktop ? 560 : 470, background: 'var(--color-bg-soft)', borderRadius: desktop ? 20 : 0, overflow: 'hidden' }}>
-        <img src={sized(img(mainImg), 900)} alt={p.name} fetchpriority="high" onError={onImgError} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        <img src={sized(img(mainImg), 900)} alt={p.name} fetchpriority="high" onError={onImgError} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
         <span style={{ position: 'absolute', right: 12, bottom: 12, padding: '3px 10px', borderRadius: 12, background: 'rgba(30,30,35,0.6)', color: '#FFFFFF', fontSize: 12 }}>{t('product.media_count', { i: Math.min(media + 1, gallery.length || 1), n: mediaCount || 1 })}{hasVideo ? t('product.with_video') : ''}</span>
         {hasVideo && (
           <button type="button" onClick={() => setVideoOpen(true)} style={{ position: 'absolute', left: 12, bottom: 12, minHeight: 40, padding: '0 12px 0 10px', borderRadius: 20, background: 'rgba(255,255,255,0.95)', display: 'flex', alignItems: 'center', gap: 8, color: 'var(--color-text)', fontSize: 13, fontWeight: 700, border: 'none' }}>

@@ -23,7 +23,7 @@ export function ProductCard({ p, badgeKind, badgeText, eager, dropFrom = 0, show
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
       <div style={{ position: 'relative', aspectRatio: '3 / 4', borderRadius: 14, overflow: 'hidden', background: 'var(--color-bg-soft)' }}>
         <Link to={productPath(p)} style={{ display: 'block', width: '100%', height: '100%' }}>
-          <img src={sized(img(p.image), 320)} srcSet={srcSet(p.image)} sizes="(min-width:560px) 280px, 50vw" alt={p.name} loading={eager ? 'eager' : 'lazy'} onError={onImgError} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          <img src={sized(img(p.image), 320)} srcSet={srcSet(p.image)} sizes="(min-width:560px) 280px, 50vw" alt={p.name} loading={eager ? 'eager' : 'lazy'} onError={onImgError} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
         </Link>
         {kind === 'live' && <span style={badge('var(--color-live)')}>{p.live_code ? t('product.live_code_badge', { code: p.live_code }) : t('product.live_product')}</span>}
         {kind === 'worn' && <span style={badge('var(--color-text)')}>{badgeText}</span>}
@@ -58,7 +58,7 @@ export function StripCard({ p, rank, livePrice, width = 136 }) {
     <div style={{ position: 'relative', flex: 'none' }}>
       <Link to={productPath(p)} style={{ width, display: 'flex', flexDirection: 'column', gap: 5, textDecoration: 'none', color: 'var(--color-text)' }}>
         <span style={{ position: 'relative', display: 'block', aspectRatio: '3 / 4', borderRadius: 14, overflow: 'hidden', background: 'var(--color-bg-soft)' }}>
-          <img src={sized(img(p.image), 280)} srcSet={srcSet(p.image)} sizes={`${width}px`} alt={p.name} loading="lazy" onError={onImgError} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          <img src={sized(img(p.image), 280)} srcSet={srcSet(p.image)} sizes={`${width}px`} alt={p.name} loading="lazy" onError={onImgError} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
           {p.is_live && !livePrice && <span style={{ ...badge('var(--color-live)'), top: 6, left: 6, padding: '2px 7px' }}>{t('common.live_price')}</span>}
         </span>
         <span style={{ fontSize: 13, lineHeight: 1.4, height: 36, overflow: 'hidden' }}>{p.name}</span>

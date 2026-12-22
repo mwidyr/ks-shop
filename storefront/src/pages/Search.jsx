@@ -114,7 +114,7 @@ export default function Search() {
                 {liveProducts.map((p) => (
                   <Link key={p.id} to={`/p/${p.id}`} style={{ flex: 'none', width: 136, display: 'flex', flexDirection: 'column', gap: 5, textDecoration: 'none', color: 'var(--color-text)' }}>
                     <span style={{ position: 'relative', display: 'block', aspectRatio: '3 / 4', borderRadius: 14, overflow: 'hidden', background: 'var(--color-bg-soft)' }}>
-                      <img src={sized(img(p.image), 280)} alt={p.name} loading="lazy" onError={onImgError} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <img src={sized(img(p.image), 280)} alt={p.name} loading="lazy" onError={onImgError} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
                       {p.is_live && <span style={{ position: 'absolute', top: 6, left: 6, padding: '2px 7px', borderRadius: 6, background: 'var(--color-live)', color: '#FFFFFF', fontSize: 11, fontWeight: 700 }}>{t('search.on_live')}</span>}
                     </span>
                     <span style={{ fontSize: 13, lineHeight: 1.4, height: 36, overflow: 'hidden' }}>{p.name}</span>

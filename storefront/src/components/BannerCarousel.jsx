@@ -43,7 +43,7 @@ export default function BannerCarousel({ banners, desktop }) {
   const hold = (v) => () => { paused.current = v }
 
   return (
-    <section aria-roledescription="carousel" style={{ position: 'relative', margin: desktop ? 0 : '14px 16px 0', aspectRatio: desktop ? '8 / 3' : '2 / 1', maxHeight: desktop ? 440 : undefined, borderRadius: desktop ? 24 : 18, overflow: 'hidden', background: 'var(--color-bg-soft)' }}
+    <section aria-roledescription="carousel" style={{ position: 'relative', margin: desktop ? 0 : '14px 16px 0', aspectRatio: '2 / 1', borderRadius: desktop ? 24 : 18, overflow: 'hidden', background: 'var(--color-bg-soft)' }}
       onMouseEnter={hold(true)} onMouseLeave={hold(false)} onTouchStart={hold(true)} onTouchEnd={hold(false)} onFocus={hold(true)} onBlur={hold(false)}>
       <div ref={ref} onScroll={onScroll} className="no-scrollbar" data-testid="banner-track" style={{ display: 'flex', height: '100%', overflowX: 'auto', scrollSnapType: 'x mandatory', overscrollBehaviorX: 'contain' }}>
         {banners.map((b, i) => <Slide key={b.id} b={b} first={i === 0} desktop={desktop} />)}
