@@ -7,7 +7,14 @@ const INTERVAL = 5000
 // Homepage banner carousel (#144): scroll-snap (swipe on phones, trackpad / arrows on desktop), auto-rotates every
 // 5 s, pauses while touched / hovered / the tab is hidden, and stays still for visitors who prefer reduced motion.
 function Slide({ b, first, desktop }) {
-  const image = <img src={sized(img(b.image_url), 1600)} alt={b.alt || ''} fetchpriority={first ? 'high' : undefined} loading={first ? undefined : 'lazy'} draggable={false} onError={onImgError} style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center', display: 'block' }} />
+  const src = sized(img(b.image_url), 1600)
+  // Shown in full whatever its ratio; any leftover space is filled with a blurred copy of the same image.
+  const image = (
+    <span style={{ position: 'relative', display: 'block', width: '100%', height: '100%', overflow: 'hidden' }}>
+      <img src={src} alt="" aria-hidden="true" loading="lazy" draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', filter: 'blur(24px)', transform: 'scale(1.15)' }} />
+      <img src={src} alt={b.alt || ''} fetchpriority={first ? 'high' : undefined} loading={first ? undefined : 'lazy'} draggable={false} onError={onImgError} style={{ position: 'relative', width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center', display: 'block' }} />
+    </span>
+  )
   const box = { flex: 'none', width: '100%', height: '100%', scrollSnapAlign: 'start', display: 'block', background: 'var(--color-bg-soft)' }
   const l = b.link_url
   if (!l) return <div style={box}>{image}</div>

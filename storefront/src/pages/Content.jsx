@@ -137,7 +137,12 @@ export default function Content() {
           )}
       </header>
       {/* one uploaded image is both the list thumbnail and this banner: it keeps a fixed shape (4:3 phone, 16:9 desktop) instead of a fixed height */}
-      {page.cover_url && <img src={sized(img(page.cover_url), 1200)} srcSet={[640, 900, 1200, 1600].map((w) => `${sized(img(page.cover_url), w)} ${w}w`).join(', ')} sizes="100vw" alt={page.cover_alt || page.title} fetchpriority="high" onError={onImgError} style={{ width: '100%', aspectRatio: '16 / 9', objectFit: 'cover', objectPosition: 'center', display: 'block' }} />}
+      {page.cover_url && (
+        <div style={{ position: 'relative', width: '100%', aspectRatio: '16 / 9', overflow: 'hidden', background: 'var(--color-bg-soft)' }}>
+          <img src={sized(img(page.cover_url), 640)} alt="" aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', filter: 'blur(24px)', transform: 'scale(1.15)' }} />
+          <img src={sized(img(page.cover_url), 1200)} srcSet={[640, 900, 1200, 1600].map((w) => `${sized(img(page.cover_url), w)} ${w}w`).join(', ')} sizes="100vw" alt={page.cover_alt || page.title} fetchpriority="high" onError={onImgError} style={{ position: 'relative', width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
+        </div>
+      )}
       <div style={{ padding: `${hostArt ? 18 : 20}px ${px}px 0`, display: 'flex', flexDirection: 'column', gap: hostArt ? 14 : 16, maxWidth: desktop ? 820 : 'none', margin: desktop ? '0 auto' : 0 }}>
         {d.intro_html
           ? <div className="article-rich article-rich-block" style={{ fontSize: 15, lineHeight: 1.85, color: 'var(--color-text)' }} dangerouslySetInnerHTML={{ __html: safeHtml(d.intro_html) }} />
